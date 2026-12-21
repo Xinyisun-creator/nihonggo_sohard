@@ -25,6 +25,7 @@
 
   let settings = loadSettings();
   let currentAudio = null;
+  let currentUtter = null;
   let activeEl = null;
   // In-memory preloaded Audio cache (up to 80 items) for instant replay & next-word zero-lag playback
   const audioCache = new Map();
@@ -41,12 +42,17 @@
     const voices = window.speechSynthesis.getVoices() || [];
     const ja = voices.filter(v => (v.lang || '').toLowerCase().startsWith('ja'));
     if (!ja.length) return null;
-    const preferred = ja.find(v => /nanami|keita|kyoko|google|haruka|ayumi|o-ren/i.test(v.name));
-    return preferred || ja[0];
+    const localPref = ja.find(v => v.localService && /kyoko|otoya|hattori|o-ren|nanami|keita|haruka|ayumi/i.test(v.name));
+    if (localPref) return localPref;
+    const preferred = ja.find(v => /kyoko|otoya|hattori|o-ren|nanami|keita|google|haruka|ayumi/i.test(v.name));
+    return preferred || ja.find(v => v.localService) || ja[0];
   }
 
-  if ('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined) {
-    window.speechSynthesis.onvoiceschanged = () => pickJaVoice();
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.getVoices(); } catch {}
+    if (window.speechSynthesis.onvoiceschanged !== undefined) {
+      window.speechSynthesis.onvoiceschanged = () => pickJaVoice();
+    }
   }
 
   function sanitizeText(text) {
@@ -103,15 +109,33 @@
       return;
     }
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      if (synth.paused) { try { synth.resume(); } catch {} }
+      // Only cancel when actually speaking/pending: unconditional cancel() before speak() silently drops audio on iOS Safari!
+      if (synth.speaking || synth.pending) {
+        try { synth.cancel(); } catch {}
+      }
       const utter = new SpeechSynthesisUtterance(text);
+      currentUtter = utter;
       utter.lang = 'ja-JP';
-      utter.rate = settings.rate;
+      utter.rate = Math.min(2.0, Math.max(0.5, settings.rate || 1.0));
       const v = pickJaVoice();
       if (v) utter.voice = v;
-      utter.onend = () => { clearActive(); if (onEnded) onEnded(); };
-      utter.onerror = () => { clearActive(); if (onEnded) onEnded(); };
-      window.speechSynthesis.speak(utter);
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (currentUtter === utter) currentUtter = null;
+        clearActive();
+        if (onEnded) onEnded();
+      };
+      utter.onend = done;
+      utter.onerror = () => {
+        if (onError) onError('离线语音播放失败');
+        done();
+      };
+      synth.speak(utter);
+      if (synth.paused) { try { synth.resume(); } catch {} }
     } catch {
       clearActive();
       if (onError) onError('离线语音播放失败');
@@ -130,8 +154,12 @@
       currentAudio = null;
     }
     if ('speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch {}
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) {
+        try { synth.cancel(); } catch {}
+      }
     }
+    currentUtter = null;
     clearActive();
   }
 
