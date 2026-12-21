@@ -116,6 +116,8 @@ button {
   border: none;
   background: none;
   padding: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:focus-visible, input:focus-visible, select:focus-visible {
@@ -131,7 +133,15 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   z-index: 40;
   background: color-mix(in srgb, var(--bg) 90%, transparent);
   backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--hairline);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+body.topbar-hidden .topbar {
+  transform: translateY(calc(-100% - 2px));
+  pointer-events: none;
 }
 
 .topbar-inner {
@@ -697,6 +707,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   border: 1px solid var(--hairline);
   background: var(--surface);
   font-size: 13px;
+  max-width: 100%;
 }
 
 /* ---------- Word List Table ---------- */
@@ -1080,6 +1091,10 @@ kbd {
   border-bottom: none;
 }
 
+.verb-table tr.row-touched td {
+  background: color-mix(in srgb, var(--ok) 7%, var(--surface));
+}
+
 .verb-table tr:hover td {
   background: var(--surface-hover);
 }
@@ -1288,7 +1303,7 @@ kbd {
   .topic-grid { grid-template-columns: repeat(2, 1fr); }
   .grammar-grid { grid-template-columns: 1fr; }
   .verb-rules-grid { grid-template-columns: 1fr; }
-  .word-row-main { grid-template-columns: 32px 1fr auto; }
+  .word-row-main { grid-template-columns: auto 1fr auto; }
   .word-meta { grid-column: 2 / -1; justify-content: flex-start; }
   .conj-strip { grid-template-columns: repeat(2, 1fr); }
 }
@@ -1728,10 +1743,16 @@ kbd {
   transition: filter 160ms ease;
 }
 
-.blind-hidden:hover,
 .blind-hidden.peeked {
   filter: none;
   user-select: auto;
+}
+
+@media (hover: hover) {
+  .blind-hidden:hover {
+    filter: none;
+    user-select: auto;
+  }
 }
 
 /* Highlighted vocabulary words inside texts */
@@ -2404,12 +2425,16 @@ kbd {
     height: 200px;
   }
 
-  /* Sticky verb audio + Chinese column on mobile horizontal scroll */
+  /* Sticky verb audio + Chinese column on mobile horizontal scroll (compact width for portrait iPhone) */
   .verb-table th:nth-child(1),
   .verb-table td:nth-child(1) {
     position: sticky;
     left: 0;
     z-index: 2;
+    width: 38px;
+    min-width: 38px;
+    max-width: 38px;
+    padding: 8px 4px 8px 8px;
     background: var(--surface);
   }
   .verb-table th:nth-child(1) {
@@ -2419,14 +2444,26 @@ kbd {
   .verb-table th:nth-child(2),
   .verb-table td:nth-child(2) {
     position: sticky;
-    left: 44px;
+    left: 38px;
     z-index: 2;
+    min-width: 84px;
+    max-width: 112px;
+    padding: 8px 8px;
     background: var(--surface);
-    box-shadow: 2px 0 6px rgba(0, 0, 0, 0.05);
+    box-shadow: 2px 0 6px rgba(0, 0, 0, 0.06);
+    white-space: normal;
+    word-break: break-word;
+  }
+  .verb-table tr.row-touched td:nth-child(1),
+  .verb-table tr.row-touched td:nth-child(2) {
+    background: color-mix(in srgb, var(--ok) 7%, var(--surface));
   }
   .verb-table th:nth-child(2) {
     background: var(--bg-subtle);
     z-index: 3;
+  }
+  .verb-table td {
+    padding: 8px 9px;
   }
 
   .word-row {
@@ -2434,7 +2471,7 @@ kbd {
   }
 
   .word-row-main {
-    grid-template-columns: 34px 1fr;
+    grid-template-columns: auto 1fr;
     gap: 8px 10px;
   }
 
@@ -2457,6 +2494,50 @@ kbd {
   .modal-card {
     border-radius: 16px;
     padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Landscape Mobile (e.g. iPhone 844×390): single compact 46px topbar + notch safe insets */
+@media (max-height: 520px) and (max-width: 1024px) {
+  .topbar-inner {
+    height: 46px;
+    padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .brand-title {
+    display: none;
+  }
+  .nav-tabs {
+    order: 0;
+    width: auto;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .nav-tab {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  .topbar-actions .icon-btn span {
+    display: none;
+  }
+  .topbar-actions .icon-btn {
+    height: 32px;
+    padding: 0 8px;
+  }
+  .main {
+    padding: 12px max(14px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+  .section-head {
+    margin-bottom: 10px;
+  }
+  .section-title {
+    font-size: 18px;
+  }
+  .dictation-panel {
+    padding: 10px 12px;
+    gap: 8px;
   }
 }
 

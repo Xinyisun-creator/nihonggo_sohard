@@ -1893,7 +1893,7 @@
               const zhKey = `${w.id}:zh`;
               const grpKey = `${w.id}:group`;
               const rowTouched = !!state.verbSessionTouched[w.id];
-              return `<tr style="${rowTouched ? 'background:color-mix(in srgb, var(--ok) 6%, transparent)' : ''}">
+              return `<tr class="${rowTouched ? 'row-touched' : ''}">
                 <td><button class="speak-btn sm" type="button" data-speak="${esc(w.forms.masu.kana)}" data-speak-id="${esc(w.id)}" title="听ます形发音">${ICONS.speaker}</button></td>
                 <td>
                   ${isVerbCellVisible(w.id, 'zh') ? `
@@ -2773,7 +2773,7 @@
                   const rowAllVisible = rowCols.every(c => isVis(w.id, c.key));
                   const spkMain = w.forms ? w.forms.masu.kana : (w.tts || w.kana || w.display);
 
-                  return `<tr style="${rowTouched ? 'background:color-mix(in srgb, var(--ok) 6%, transparent)' : ''}">
+                  return `<tr class="${rowTouched ? 'row-touched' : ''}">
                     <td><button class="speak-btn sm" type="button" data-speak="${esc(spkMain)}" data-speak-id="${esc(w.id)}" title="点击发音">${ICONS.speaker}</button></td>
                     <td>
                       ${isVis(w.id, 'zh') ? `<button class="cell-clickable ${state.reviewBatchMarked[zhKey] ? 'cell-red-hl' : ''}" type="button" data-rb-red="${esc(zhKey)}" title="点击红色高光标错 / 再点取消">
@@ -3307,9 +3307,82 @@
     }
   }
 
+  // ---------- Auto-Hide Topbar on Mobile Scroll Down & Scroll Position Preservation ----------
+
+  let lastRenderedView = null;
+  let isRestoringScroll = false;
+  let lastWinScrollY = 0;
+  let scrollDeltaAcc = 0;
+  let scrollDir = 0;
+
+  function setTopbarHidden(hidden) {
+    document.body.classList.toggle('topbar-hidden', !!hidden);
+  }
+
+  function isMobileOrCompactViewport() {
+    return window.innerWidth <= 1024 || window.innerHeight <= 540;
+  }
+
+  window.addEventListener('scroll', () => {
+    if (isRestoringScroll) return;
+    if (!isMobileOrCompactViewport()) {
+      setTopbarHidden(false);
+      return;
+    }
+    if (state.detailWord || state.showGlobalSearch || state.showDownloadCenter || state.showSettings) {
+      setTopbarHidden(false);
+      return;
+    }
+    const y = window.scrollY || 0;
+    const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    if (y <= 48) {
+      setTopbarHidden(false);
+      lastWinScrollY = Math.max(0, y);
+      scrollDeltaAcc = 0;
+      scrollDir = 0;
+      return;
+    }
+    // Ignore iOS bottom rubber-band bounce
+    if (maxY > 0 && y > maxY - 12) {
+      lastWinScrollY = y;
+      return;
+    }
+    const delta = y - lastWinScrollY;
+    lastWinScrollY = y;
+    if (Math.abs(delta) < 1) return;
+    const dir = delta > 0 ? 1 : -1;
+    if (dir !== scrollDir) {
+      scrollDir = dir;
+      scrollDeltaAcc = delta;
+    } else {
+      scrollDeltaAcc += delta;
+    }
+    if (dir === 1 && y > 72 && scrollDeltaAcc >= 28) {
+      setTopbarHidden(true);
+      scrollDeltaAcc = 0;
+    } else if (dir === -1 && scrollDeltaAcc <= -14) {
+      setTopbarHidden(false);
+      scrollDeltaAcc = 0;
+    }
+  }, { passive: true });
+
+  window.addEventListener('resize', () => {
+    if (!isMobileOrCompactViewport()) setTopbarHidden(false);
+  }, { passive: true });
+
   function render() {
     applyTheme();
     const app = document.getElementById('app');
+
+    // Capture horizontal & vertical scroll positions BEFORE innerHTML swap so tapping cells NEVER jumps back!
+    const sameView = lastRenderedView === state.view;
+    const prevWinY = window.scrollY || 0;
+    const prevTableEl = document.querySelector('.verb-table-wrap');
+    const prevTableLeft = prevTableEl ? prevTableEl.scrollLeft : 0;
+    const prevNavEl = document.querySelector('.nav-tabs');
+    const prevNavLeft = prevNavEl ? prevNavEl.scrollLeft : 0;
+    const prevLessonPillsEl = document.querySelector('.lesson-pills');
+    const prevLessonPillsLeft = prevLessonPillsEl ? prevLessonPillsEl.scrollLeft : 0;
 
     let content = '';
     if (state.view === 'topics') content = renderTopicsView();
@@ -3357,6 +3430,27 @@
       </header>
       <main class="main">${content}</main>
     `;
+
+    // Synchronously restore scroll positions before browser paints
+    isRestoringScroll = true;
+    const newNavEl = document.querySelector('.nav-tabs');
+    if (newNavEl && prevNavLeft) newNavEl.scrollLeft = prevNavLeft;
+    if (sameView) {
+      const newTableEl = document.querySelector('.verb-table-wrap');
+      if (newTableEl && prevTableLeft) newTableEl.scrollLeft = prevTableLeft;
+      const newLessonPillsEl = document.querySelector('.lesson-pills');
+      if (newLessonPillsEl && prevLessonPillsLeft) newLessonPillsEl.scrollLeft = prevLessonPillsLeft;
+      if (prevWinY && Math.abs((window.scrollY || 0) - prevWinY) > 2) {
+        window.scrollTo(0, prevWinY);
+      }
+    } else {
+      setTopbarHidden(false);
+      lastWinScrollY = window.scrollY || 0;
+      scrollDeltaAcc = 0;
+      scrollDir = 0;
+    }
+    lastRenderedView = state.view;
+    requestAnimationFrame(() => { isRestoringScroll = false; });
 
     renderModals();
     syncAudioElements();
@@ -3899,6 +3993,7 @@
         state.activeTopicId = null;
         state.activeScenarioId = null;
       }
+      const prevView = state.view;
       state.view = targetView;
       if (state.view === 'study' && !state.studyQueue.length) buildStudyQueue(state.studyScope, false);
       if (state.view === 'review' && state.reviewSubtab === 'session') {
@@ -3906,6 +4001,7 @@
         buildReviewQueue(st.due > 0 ? 'due' : (st.errCount > 0 ? 'err' : 'learning'));
       }
       render();
+      if (targetView !== prevView) window.scrollTo(0, 0);
       if (state.view === 'study') autoSpeakCurrentCard();
       if (state.view === 'review') autoSpeakReviewCard();
       return;
