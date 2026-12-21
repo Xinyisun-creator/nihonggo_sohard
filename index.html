@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F5F0" id="meta-theme-color">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="大家的日本语">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
+  <title>大家的日本语 初级1 · 单词・变形・听力・听写</title>
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body>
+  <div id="app"></div>
+  <!-- 独立弹窗挂载点：点击高亮词/设置/搜词/下载中心时绝不打断正在播放的课文音频 -->
+  <div id="modal-root"></div>
+
+  <!-- 独立可编辑词库、情景拓展、语法、变化规律与课文数据 -->
+  <script src="./data/topics-data.js"></script>
+  <script src="./data/vocab-data.js"></script>
+  <script src="./data/extra-scenarios-data.js"></script>
+  <script src="./data/reference-data.js"></script>
+  <script src="./data/lessons-data.js"></script>
+  <script src="./data/n3-listening-data.js"></script>
+  <script src="./assets/audio.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>
