@@ -1,0 +1,1 @@
+# nihonggo_sohard
