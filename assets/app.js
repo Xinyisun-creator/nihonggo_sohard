@@ -309,7 +309,7 @@
   // ---------- State ----------
 
   const state = {
-    view: 'topics', // topics | study | review | dictation | verbs | rules | listening | lessons | quiz
+    view: 'review', // default home: review | verbs | dictation | listening | topics | lessons | rules | quiz | study
     theme: loadTheme(),
     progress: loadProgress(),
     dailyLogs: loadDailyLogs(),
@@ -1105,7 +1105,7 @@
         <div class="stat-card">
           <div class="stat-label">情景拓展词库</div>
           <div class="stat-value mono">${stats.extraMastered}<span class="stat-unit">/ ${stats.extraTotal} 生活词</span></div>
-          <div style="margin-top:8px"><button class="btn btn-sm" type="button" data-start-study="extra_all">刷情景拓展</button></div>
+          <div style="margin-top:8px"><button class="btn btn-sm" type="button" data-start-dict="extra_all">听写情景拓展</button></div>
         </div>
         <div class="stat-card">
           <div class="stat-label">错词 & 到期复习</div>
@@ -1121,9 +1121,9 @@
           <p class="section-desc">按专题打包初级1核心语法、例句与单词；向下滑动还可进入「实用情景拓展词库」。</p>
         </div>
         <div class="chip-row">
-          <button class="btn btn-primary" type="button" data-start-study="unmastered">继续刷未掌握词</button>
+          <button class="btn btn-primary" type="button" data-nav="listening">25课听力课文</button>
           <button class="btn" type="button" data-nav="dictation">开始听写练习</button>
-          <button class="btn" type="button" data-nav="listening">25课听力课文</button>
+          <button class="btn" type="button" data-nav="verbs">动词遮罩默写</button>
         </div>
       </div>
 
@@ -1157,8 +1157,8 @@
               <p class="section-desc">补充《大家的日本语》未覆盖但日本旅行、生活、手机数码、职场聊天每天都会用到的高频情景词与动词变形。</p>
             </div>
             <div class="chip-row">
-              <button class="btn" type="button" data-start-study="extra_all">刷全部情景词</button>
-              <button class="btn" type="button" data-start-dict="extra_all">听写情景词</button>
+              <button class="btn btn-primary" type="button" data-start-dict="extra_all">听写全部情景词</button>
+              <button class="btn" type="button" data-start-study="extra_all">闪卡模式</button>
             </div>
           </div>
 
@@ -1213,23 +1213,28 @@
           <p class="section-desc">${esc(sc.subtitle)}</p>
         </div>
         <div class="chip-row">
-          <button class="btn btn-primary" type="button" data-start-study="scenario:${esc(sc.id)}">本场景闪卡 (${totalCount})</button>
-          <button class="btn" type="button" data-start-dict="scenario:${esc(sc.id)}">本场景听写</button>
-          <button class="btn" type="button" data-start-quiz="scenario:${esc(sc.id)}">本场景测验</button>
+          <button class="btn btn-primary" type="button" data-start-dict="scenario:${esc(sc.id)}">本场景听写 (${totalCount})</button>
+          ${(sc.words || []).some(w => !!w.verbGroup) ? `<button class="btn" type="button" data-drill-scenario-verbs="${esc(sc.id)}">遮罩默写情景动词</button>` : ''}
+          <button class="btn" type="button" data-start-quiz="scenario:${esc(sc.id)}">测验</button>
+          <button class="btn" type="button" data-start-study="scenario:${esc(sc.id)}">闪卡</button>
         </div>
       </div>
 
       ${sc.phrases && sc.phrases.length ? `<section class="grammar-panel">
         <div class="grammar-panel-head">
-          <div><span class="badge badge-amber">真实场景高频表达</span> <span style="font-size:13px;color:var(--ink-secondary);margin-left:8px">点击左侧朗读，点击高亮词查详情</span></div>
+          <div><span class="badge badge-amber">真实场景高频表达</span> <span style="font-size:13px;color:var(--ink-secondary);margin-left:8px">声音 + 情景跟读，点击高亮词查详情</span></div>
+          <div class="chip-row">
+            <button class="pos-chip ${state.listenHideJp ? 'active' : ''}" type="button" data-listen-toggle="hideJp">${state.listenHideJp ? '日文已遮罩' : '盲听遮罩'}</button>
+            <button class="btn btn-sm btn-primary" type="button" data-seq-read="scenario_phrases">${ICONS.speaker} 连读全部情景句</button>
+          </div>
         </div>
         <div class="script-list">
-          ${sc.phrases.map((ph, idx) => `<div class="script-line">
+          ${sc.phrases.map((ph, idx) => `<div class="script-line" data-seq-line="scenario_phrases:${idx}">
             <button class="speak-btn sm" type="button" data-speak="${esc(ph.kana || ph.jp)}">${ICONS.speaker}</button>
             <div class="mono" style="font-size:12px;color:var(--ink-muted);padding-top:4px">${idx + 1}.</div>
             <div class="script-body">
-              <div class="script-jp jp">${highlightJapaneseText(ph.jp, null, true)}</div>
-              <div class="script-kana jp">${esc(ph.kana)}</div>
+              <div class="script-jp jp ${state.listenHideJp ? 'blind-hidden' : ''}" data-peek-toggle="1">${highlightJapaneseText(ph.jp, null, true)}</div>
+              <div class="script-kana jp ${state.listenHideJp ? 'blind-hidden' : ''}" data-peek-toggle="1">${esc(ph.kana)}</div>
               <div class="script-zh">${esc(ph.zh)}</div>
             </div>
           </div>`).join('')}
@@ -1279,9 +1284,10 @@
           <p class="section-desc">${esc(topic.summary)}</p>
         </div>
         <div class="chip-row">
-          <button class="btn btn-primary" type="button" data-start-study="topic:${esc(topic.id)}">开始闪卡 (${totalCount})</button>
-          <button class="btn" type="button" data-start-dict="topic:${esc(topic.id)}">本专题听写</button>
-          <button class="btn" type="button" data-start-quiz="topic:${esc(topic.id)}">本专题测验</button>
+          <button class="btn btn-primary" type="button" data-start-dict="topic:${esc(topic.id)}">本专题听写 (${totalCount})</button>
+          ${VOCAB.some(w => w.topic === topic.id && w.verbGroup) ? `<button class="btn" type="button" data-drill-topic-verbs="${esc(topic.id)}">遮罩默写本专题动词</button>` : ''}
+          <button class="btn" type="button" data-start-quiz="topic:${esc(topic.id)}">测验</button>
+          <button class="btn" type="button" data-start-study="topic:${esc(topic.id)}">闪卡</button>
         </div>
       </div>
 
@@ -1780,6 +1786,7 @@
             <span class="badge badge-ok mono">已标对 ${rightCount}</span>
             <span class="badge badge-bad mono">已标错 ${wrongCount}</span>
             <button class="btn btn-sm btn-pass-today" type="button" data-dict-save-log="1">✓ 今日已过·存档日志</button>
+            ${ds.items.some((w, idx) => ds.results[idx] === false && w.verbGroup) ? `<button class="btn btn-sm btn-primary" type="button" data-dict-wrongs-to-verbs="1">错动词进遮罩默写</button>` : ''}
             <button class="btn btn-sm" type="button" data-dict-star-wrongs="1">收藏全部写错词</button>
             <button class="btn btn-primary btn-sm" type="button" data-dict-start="1">再来一轮</button>
             <button class="btn btn-sm" type="button" data-dict-exit="1">更改设置</button>
@@ -1935,9 +1942,10 @@
         </div>
         <div class="chip-row">
           <button class="btn btn-pass-today" type="button" data-verb-pass-today="1" ${touchedWords.length === 0 ? 'disabled' : ''} title="${touchedWords.length === 0 ? '请先在下方点击揭晓、标红、点读或点四圆点' : '只存档并结算本次交互过的 ' + touchedWords.length + ' 个动词'}">✓ 今日已过（已交互 ${touchedWords.length} 词）</button>
+          <button class="btn btn-primary" type="button" data-verb-to-dict="1" ${list.length === 0 ? 'disabled' : ''}>听写当前动词 (${list.length})</button>
           <button class="btn" type="button" data-open-logs="1">历史记录 (${state.dailyLogs.length})</button>
           <button class="btn" type="button" data-open-batch-manage="verbs_all">批量管理点数</button>
-          <button class="btn btn-primary" type="button" data-start-verb-quiz="1">动词测验</button>
+          <button class="btn" type="button" data-start-verb-quiz="1">动词测验</button>
         </div>
       </div>
 
@@ -2241,8 +2249,9 @@
           <div style="font-size:12px;color:var(--ink-muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:4px">
             <span>当前音轨：${esc(curTrack.file)}（3A 日本官网直连首次缓冲约 2–4 秒；本地播放 0 延迟）</span>
             <div class="chip-row">
-              <button class="btn btn-sm" type="button" data-start-dict="lesson:${lesson.lesson}">听写第 ${lesson.lesson} 课单词</button>
-              <button class="btn btn-sm" type="button" data-start-study="lesson:${lesson.lesson}">刷第 ${lesson.lesson} 课闪卡</button>
+              <button class="btn btn-sm btn-primary" type="button" data-start-dict="lesson:${lesson.lesson}">听写第 ${lesson.lesson} 课单词</button>
+              ${VOCAB.some(v => v.verbGroup && v.lesson === lesson.lesson) ? `<button class="btn btn-sm" type="button" data-drill-lesson-verbs="${lesson.lesson}">遮罩默写第 ${lesson.lesson} 课动词</button>` : ''}
+              <button class="btn btn-sm" type="button" data-start-study="lesson:${lesson.lesson}">闪卡</button>
             </div>
           </div>
         ` : ''}
@@ -2533,11 +2542,10 @@
           <p class="section-desc">支持按课次与<strong>多选词性</strong>组合筛选，一键刷本课闪卡、听写或听原版课文音频。</p>
         </div>
         <div class="chip-row">
-          <button class="btn btn-primary" type="button" data-start-study="${state.activeLesson === 0 ? 'all' : 'lesson:' + state.activeLesson}">
-            ${state.activeLesson === 0 ? '刷全书闪卡' : `刷第 ${state.activeLesson} 课闪卡`}
-          </button>
-          <button class="btn" type="button" data-start-dict="${state.activeLesson === 0 ? 'all' : 'lesson:' + state.activeLesson}">听写本课</button>
-          ${state.activeLesson > 0 ? `<button class="btn" type="button" data-goto-listen="${state.activeLesson}">听第 ${state.activeLesson} 课音频</button>` : ''}
+          ${state.activeLesson > 0 ? `<button class="btn btn-primary" type="button" data-goto-listen="${state.activeLesson}">听第 ${state.activeLesson} 课课文音频</button>` : ''}
+          <button class="btn ${state.activeLesson === 0 ? 'btn-primary' : ''}" type="button" data-start-dict="${state.activeLesson === 0 ? 'all' : 'lesson:' + state.activeLesson}">听写本课</button>
+          ${state.activeLesson > 0 && VOCAB.some(v => v.verbGroup && v.lesson === state.activeLesson) ? `<button class="btn" type="button" data-drill-lesson-verbs="${state.activeLesson}">遮罩默写本课动词</button>` : ''}
+          <button class="btn" type="button" data-start-study="${state.activeLesson === 0 ? 'all' : 'lesson:' + state.activeLesson}">闪卡</button>
         </div>
       </div>
 
@@ -2879,9 +2887,9 @@
         </div>
         <div class="chip-row">
           <span style="font-size:12px;color:var(--ink-secondary)">复习方式：</span>
-          <button class="pos-chip ${state.reviewCarryMode === 'flashcard' ? 'active' : ''}" type="button" data-review-carry="flashcard">闪卡逐词</button>
           <button class="pos-chip ${state.reviewCarryMode === 'batch_table' ? 'active' : ''}" type="button" data-review-carry="batch_table">批量遮罩默写表</button>
           <button class="pos-chip" type="button" data-review-to-dict="1" ${total === 0 ? 'disabled' : ''}>转入报听写 (${total})</button>
+          <button class="pos-chip ${state.reviewCarryMode === 'flashcard' ? 'active' : ''}" type="button" data-review-carry="flashcard">闪卡逐词</button>
         </div>
       </div>`;
 
@@ -3038,15 +3046,18 @@
             <div class="empty-box" style="padding:40px 24px">
               <h3 style="margin:0 0 8px;color:var(--ink)">${state.reviewSessionDone > 0 ? `本轮复习完成（共完成 ${state.reviewSessionDone} 次复习）` : '当前暂无到期的复习词'}</h3>
               <p style="margin:0 0 18px;font-size:14px">
-                记忆曲线规则：<strong>有小灰点先消灰点 → 灰点清零后每次记对 +1 小黄点 → 集满 4 个小黄点即记牢</strong>。<br>
-                支持<strong>闪卡逐词 / 批量遮罩默写表 / 报听写</strong>三种复习模式，在任意页面左键点击四圆点即可加错点（右键重置）。
+                记忆曲线规则（最低 1 天间隔）：<strong>有小灰点先消灰点 → 灰点清零后每次记对 +1 小黄点 → 集满 4 个小黄点即记牢</strong>。<br>
+                推荐顺序：<strong>先看情景读课文听音频 → 再用批量遮罩默写表 / 报听写巩固</strong>；任意页面点四圆点 +1 小灰点（PC右键/手机长按重置）。
               </p>
               <div class="chip-row" style="justify-content:center">
-                ${st.due > 0 ? `<button class="btn btn-primary" type="button" data-review-start="due">复习到期词 (${st.due})</button>` : ''}
-                ${st.errCount > 0 ? `<button class="btn btn-primary" type="button" data-review-start="err">提前强化全部错词 (${st.errCount})</button>` : ''}
-                ${(st.errCount + st.learningCount) > 0 ? `<button class="btn" type="button" data-review-start="learning">提前巩固所有未记牢词 (${st.errCount + st.learningCount})</button>` : ''}
-                <button class="btn" type="button" data-review-subtab="logs">查看 X月X日 历史记录 (${state.dailyLogs.length})</button>
-                <button class="btn" type="button" data-start-study="untouched">去背新词（还没背 ${st.untouchedCount}）</button>
+                ${st.due > 0 ? `<button class="btn btn-primary" type="button" data-review-start="due">默写到期词 (${st.due})</button>` : ''}
+                ${st.errCount > 0 ? `<button class="btn btn-primary" type="button" data-review-start="err">默写全部错词 (${st.errCount})</button>` : ''}
+                ${(st.errCount + st.learningCount) > 0 ? `<button class="btn" type="button" data-review-start="learning">提前巩固未记牢词 (${st.errCount + st.learningCount})</button>` : ''}
+                <button class="btn btn-primary" type="button" data-nav="listening">① 读课文・听音频</button>
+                <button class="btn" type="button" data-nav="verbs">② 动词遮罩默写</button>
+                <button class="btn" type="button" data-nav="dictation">③ 手写听写练习</button>
+                <button class="btn" type="button" data-review-subtab="logs">历史日志 (${state.dailyLogs.length})</button>
+                <button class="btn" type="button" data-start-study="untouched" style="color:var(--ink-secondary)">闪卡看新词 (${st.untouchedCount})</button>
               </div>
             </div>
           </div>`;
@@ -3246,12 +3257,31 @@
       `;
     }
 
+    const studyFlowBanner = `<section class="study-flow-banner">
+      <div>
+        <div class="study-flow-title">
+          <span class="badge badge-g2">推荐学习路径</span>
+          <span>先熟悉情景、读正文、听音频，再用遮罩默写 &amp; 手写听写记单词</span>
+        </div>
+        <div class="study-flow-sub">新课建议先去 NihongoDesk 熟悉情景与语法（记得先开 VPN），再回本站精读课文听原声、用动词遮罩表与听写纸巩固。</div>
+      </div>
+      <div class="chip-row">
+        <a class="ext-vpn-link" href="https://nihongodesk.com/" target="_blank" rel="noopener">
+          <span>① NihongoDesk 情景课 ↗</span>
+          <span class="vpn-pill">需开 VPN</span>
+        </a>
+        <button class="btn btn-sm" type="button" data-nav="listening">② 课文与音频</button>
+        <button class="btn btn-sm" type="button" data-nav="verbs">③ 动词遮罩默写</button>
+        <button class="btn btn-sm" type="button" data-nav="dictation">④ 手写听写</button>
+      </div>
+    </section>`;
+
     return `
       <div class="section-head">
         <div>
-          <div class="section-kicker mono">EBBINGHAUS REVIEW & DAILY LOGS</div>
+          <div class="section-kicker mono">DAILY LEARNING HOME · EBBINGHAUS REVIEW</div>
           <h1 class="section-title">艾宾浩斯复习与错词中心</h1>
-          <p class="section-desc">同一套记忆曲线支持<strong>闪卡 / 批量遮罩默写 / 报听写</strong>三种复习模式；每次点「今日已过」自动归档至历史日志对比进度。</p>
+          <p class="section-desc">默认采用<strong>批量遮罩默写表</strong>与<strong>手写报听写</strong>（最低 1 天间隔），每次点「今日已过」自动归档至历史日志对比进度。</p>
         </div>
         <div class="subtabs" style="margin:0">
           <button class="subtab ${state.reviewSubtab === 'session' ? 'active' : ''}" type="button" data-review-subtab="session">记忆曲线复习</button>
@@ -3259,6 +3289,7 @@
           <button class="subtab ${state.reviewSubtab === 'logs' ? 'active' : ''}" type="button" data-review-subtab="logs">学习日志对比 (${state.dailyLogs.length})</button>
         </div>
       </div>
+      ${studyFlowBanner}
       ${statsStrip}
       ${body}
     `;
@@ -3703,15 +3734,15 @@
             <span class="brand-title">大家的日本语 <span class="brand-sub">初级1</span></span>
           </div>
           <nav class="nav-tabs" aria-label="主导航">
-            <button class="nav-tab ${state.view === 'topics' ? 'active' : ''}" type="button" data-nav="topics">专题</button>
-            <button class="nav-tab ${state.view === 'study' ? 'active' : ''}" type="button" data-nav="study">闪卡</button>
             <button class="nav-tab ${state.view === 'review' ? 'active' : ''}" type="button" data-nav="review">复习错词${navStats.due > 0 ? `<span class="nav-badge">${navStats.due}</span>` : ''}</button>
-            <button class="nav-tab ${state.view === 'dictation' ? 'active' : ''}" type="button" data-nav="dictation">听写</button>
             <button class="nav-tab ${state.view === 'verbs' ? 'active' : ''}" type="button" data-nav="verbs">动词变形</button>
-            <button class="nav-tab ${state.view === 'rules' ? 'active' : ''}" type="button" data-nav="rules">变化速查</button>
+            <button class="nav-tab ${state.view === 'dictation' ? 'active' : ''}" type="button" data-nav="dictation">听写</button>
             <button class="nav-tab ${state.view === 'listening' ? 'active' : ''}" type="button" data-nav="listening">听力课文</button>
+            <button class="nav-tab ${state.view === 'topics' ? 'active' : ''}" type="button" data-nav="topics">专题</button>
             <button class="nav-tab ${state.view === 'lessons' ? 'active' : ''}" type="button" data-nav="lessons">按课</button>
+            <button class="nav-tab ${state.view === 'rules' ? 'active' : ''}" type="button" data-nav="rules">变化速查</button>
             <button class="nav-tab ${state.view === 'quiz' ? 'active' : ''}" type="button" data-nav="quiz">测验</button>
+            <button class="nav-tab ${state.view === 'study' ? 'active' : ''}" type="button" data-nav="study">闪卡</button>
           </nav>
           <div class="topbar-actions">
             ${(() => {
@@ -3810,6 +3841,9 @@
       const podcasts = N3_PACK.podcasts || [];
       const cur = podcasts.find(p => p.id === state.activePodcastId) || podcasts[0];
       rawItems = (cur && cur.script) || [];
+    } else if (secKey === 'scenario_phrases') {
+      const sc = state.activeScenarioId && EXTRA_SCENARIO_MAP[state.activeScenarioId];
+      rawItems = (sc && sc.phrases) || [];
     } else {
       const lesson = LESSON_MAP[state.listenLesson];
       rawItems = (lesson && Array.isArray(lesson[secKey])) ? lesson[secKey] : [];
@@ -4384,6 +4418,88 @@
     if (e.target.closest('[data-start-particle-quiz]')) {
       state.quizType = 'particle'; state.view = 'quiz';
       buildQuizSession(); render(); return;
+    }
+    const drillLessonVerbs = e.target.closest('[data-drill-lesson-verbs]');
+    if (drillLessonVerbs) {
+      const lnum = drillLessonVerbs.getAttribute('data-drill-lesson-verbs');
+      state.verbCustomIds = null;
+      state.verbCustomLabel = '';
+      state.verbGroupFilter = 'all';
+      state.verbLessonFilter = String(lnum);
+      state.verbSearch = '';
+      state.verbColsVisible = { zh: true, group: false, dict: false, masu: false, te: false, nai: false, ta: false };
+      state.verbRevealedCells = {};
+      state.verbMarkedCells = {};
+      state.verbSessionTouched = {};
+      state.verbSessionDotClicked = {};
+      state.view = 'verbs';
+      render(); window.scrollTo({ top: 0 });
+      showToast(`已载入第 ${lnum} 课动词（看中文 → 默写全变形）`);
+      return;
+    }
+    const drillTopicVerbs = e.target.closest('[data-drill-topic-verbs]');
+    if (drillTopicVerbs) {
+      const tid = drillTopicVerbs.getAttribute('data-drill-topic-verbs');
+      const ids = VOCAB.filter(w => w.topic === tid && w.verbGroup).map(w => w.id);
+      if (!ids.length) return;
+      state.verbCustomIds = ids;
+      state.verbCustomLabel = `${(TOPIC_MAP[tid] && TOPIC_MAP[tid].name) || '本专题'} 动词`;
+      state.verbColsVisible = { zh: true, group: false, dict: false, masu: false, te: false, nai: false, ta: false };
+      state.verbRevealedCells = {};
+      state.verbMarkedCells = {};
+      state.verbSessionTouched = {};
+      state.verbSessionDotClicked = {};
+      state.view = 'verbs';
+      render(); window.scrollTo({ top: 0 });
+      showToast(`已载入本专题 ${ids.length} 个动词进入遮罩默写`);
+      return;
+    }
+    const drillScVerbs = e.target.closest('[data-drill-scenario-verbs]');
+    if (drillScVerbs) {
+      const sid = drillScVerbs.getAttribute('data-drill-scenario-verbs');
+      const sc = EXTRA_SCENARIO_MAP[sid];
+      const ids = ((sc && sc.words) || []).filter(w => w.verbGroup).map(w => w.id);
+      if (!ids.length) return;
+      state.verbCustomIds = ids;
+      state.verbCustomLabel = `${sc.name} 情景动词`;
+      state.verbColsVisible = { zh: true, group: false, dict: false, masu: false, te: false, nai: false, ta: false };
+      state.verbRevealedCells = {};
+      state.verbMarkedCells = {};
+      state.verbSessionTouched = {};
+      state.verbSessionDotClicked = {};
+      state.view = 'verbs';
+      render(); window.scrollTo({ top: 0 });
+      showToast(`已载入本情景 ${ids.length} 个动词进入遮罩默写`);
+      return;
+    }
+    if (e.target.closest('[data-verb-to-dict]')) {
+      const ids = getFilteredVerbsList().map(w => w.id);
+      if (!ids.length) { showToast('当前筛选下没有可听写的动词'); return; }
+      clearDictTimers();
+      state.customDictIds = ids;
+      state.dictPosSelected = [];
+      state.dictSession = null;
+      state.view = 'dictation';
+      render(); window.scrollTo({ top: 0 });
+      showToast(`已将当前 ${ids.length} 个动词载入听写练习`);
+      return;
+    }
+    if (e.target.closest('[data-dict-wrongs-to-verbs]') && state.dictSession) {
+      const ids = state.dictSession.items
+        .filter((w, idx) => state.dictSession.results[idx] === false && w.verbGroup)
+        .map(w => w.id);
+      if (!ids.length) { showToast('本次写错的词里没有动词'); return; }
+      state.verbCustomIds = ids;
+      state.verbCustomLabel = `听写写错动词 (${ids.length}词)`;
+      state.verbColsVisible = { zh: true, group: false, dict: false, masu: false, te: false, nai: false, ta: false };
+      state.verbRevealedCells = {};
+      state.verbMarkedCells = {};
+      state.verbSessionTouched = {};
+      state.verbSessionDotClicked = {};
+      state.view = 'verbs';
+      render(); window.scrollTo({ top: 0 });
+      showToast(`已将 ${ids.length} 个听写写错的动词载入遮罩默写表`);
+      return;
     }
     const gotoListen = e.target.closest('[data-goto-listen]');
     if (gotoListen) {
