@@ -27,8 +27,47 @@
   let currentAudio = null;
   let currentUtter = null;
   let activeEl = null;
+  let playSeq = 0;
+  let loadWatchdog = null;
   // In-memory preloaded Audio cache (up to 80 items) for instant replay & next-word zero-lag playback
   const audioCache = new Map();
+
+  function clearWatchdog() {
+    if (loadWatchdog) { clearTimeout(loadWatchdog); loadWatchdog = null; }
+  }
+
+  // Split long Japanese text into <= 42 char segments on natural punctuation so Youdao TTS NEVER returns HTTP 500!
+  function splitForTts(text, maxLen) {
+    const limit = maxLen || 42;
+    if (!text || text.length <= limit) return text ? [text] : [];
+    const parts = [];
+    const raw = text.split(/(?<=[。！？!?])/).filter(Boolean);
+    for (const seg of raw) {
+      if (seg.length <= limit) {
+        parts.push(seg);
+      } else {
+        const sub = seg.split(/(?<=[、，,])/).filter(Boolean);
+        let buf = '';
+        for (const piece of sub) {
+          if ((buf + piece).length <= limit) {
+            buf += piece;
+          } else {
+            if (buf) parts.push(buf);
+            if (piece.length <= limit) {
+              buf = piece;
+            } else {
+              for (let i = 0; i < piece.length; i += limit) {
+                parts.push(piece.slice(i, i + limit));
+              }
+              buf = '';
+            }
+          }
+        }
+        if (buf) parts.push(buf);
+      }
+    }
+    return parts.filter(Boolean);
+  }
 
   function clearActive() {
     if (activeEl) {
@@ -144,10 +183,13 @@
   }
 
   function stop() {
+    playSeq++;
+    clearWatchdog();
     if (currentAudio) {
       try {
         currentAudio.onended = null;
         currentAudio.onerror = null;
+        currentAudio.onplaying = null;
         currentAudio.pause();
         currentAudio.currentTime = 0;
       } catch {}
@@ -163,22 +205,41 @@
     clearActive();
   }
 
-  function playUrl(url, el, onFail, onEnded) {
+  function playUrl(url, el, onFail, onEnded, seq) {
+    const mySeq = seq || playSeq;
+    clearWatchdog();
     const audio = getCachedAudio(url);
     try { audio.currentTime = 0; } catch {}
     audio.playbackRate = settings.rate;
     currentAudio = audio;
 
-    let failed = false;
+    let finished = false;
     const handleFail = () => {
-      if (failed) return;
-      failed = true;
-      if (currentAudio === audio) currentAudio = null;
+      if (finished || mySeq !== playSeq) return;
+      finished = true;
+      clearWatchdog();
+      if (currentAudio === audio) {
+        try { audio.pause(); } catch {}
+        currentAudio = null;
+      }
       audioCache.delete(url);
       if (onFail) onFail();
     };
 
+    // 4.5s watchdog: if online TTS stalls without firing onerror, never hang silently!
+    loadWatchdog = setTimeout(() => {
+      if (!finished && mySeq === playSeq && audio.readyState < 2) {
+        handleFail();
+      }
+    }, 4500);
+
+    audio.onplaying = () => {
+      if (mySeq === playSeq) clearWatchdog();
+    };
     audio.onended = () => {
+      if (finished || mySeq !== playSeq) return;
+      finished = true;
+      clearWatchdog();
       if (currentAudio === audio) {
         currentAudio = null;
         clearActive();
@@ -193,10 +254,39 @@
     }
   }
 
+  function playChunkedYoudao(chunks, idx, el, onFallbackNotice, onEnded, seq) {
+    if (seq !== playSeq) return;
+    if (idx >= chunks.length) {
+      clearActive();
+      if (onEnded) onEnded();
+      return;
+    }
+    // Preload next chunk while current chunk plays for seamless transition!
+    if (idx + 1 < chunks.length) {
+      getCachedAudio(youdaoUrl(chunks[idx + 1]));
+    }
+    const fallbackRemaining = () => {
+      if (seq !== playSeq) return;
+      if (onFallbackNotice) onFallbackNotice();
+      speakWebSpeech(chunks.slice(idx).join(''), el, null, onEnded);
+    };
+    playUrl(
+      youdaoUrl(chunks[idx]),
+      el,
+      fallbackRemaining,
+      () => {
+        if (seq !== playSeq) return;
+        playChunkedYoudao(chunks, idx + 1, el, onFallbackNotice, onEnded, seq);
+      },
+      seq
+    );
+  }
+
   function speak(rawText, el, onFallbackNotice, onEnded, wordId, onLocalMiss) {
     const text = sanitizeText(rawText);
     if (!text) { if (onEnded) onEnded(); return; }
     stop();
+    const mySeq = playSeq;
 
     if (el) {
       activeEl = el;
@@ -209,20 +299,28 @@
     }
 
     const fallbackToSpeech = () => {
+      if (mySeq !== playSeq) return;
       if (onFallbackNotice) onFallbackNotice();
       speakWebSpeech(text, el, null, onEnded);
     };
 
+    const chunks = splitForTts(text, 42);
+
     if (settings.engine === 'local_mp3' && wordId) {
       const localUrl = './audio/words/' + encodeURIComponent(wordId) + '.mp3';
       playUrl(localUrl, el, () => {
+        if (mySeq !== playSeq) return;
         if (onLocalMiss) onLocalMiss();
-        playUrl(youdaoUrl(text), el, fallbackToSpeech, onEnded);
-      }, onEnded);
+        playChunkedYoudao(chunks, 0, el, onFallbackNotice, onEnded, mySeq);
+      }, onEnded, mySeq);
       return;
     }
 
-    playUrl(youdaoUrl(text), el, fallbackToSpeech, onEnded);
+    if (chunks.length > 1) {
+      playChunkedYoudao(chunks, 0, el, onFallbackNotice, onEnded, mySeq);
+    } else {
+      playUrl(youdaoUrl(text), el, fallbackToSpeech, onEnded, mySeq);
+    }
   }
 
   window.MinnaAudio = {

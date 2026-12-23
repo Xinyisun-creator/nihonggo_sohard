@@ -3,6 +3,7 @@
 
   const PROGRESS_KEY = 'minna_progress_v1';
   const DAILY_LOGS_KEY = 'minna_daily_logs_v1';
+  const SYNC_META_KEY = 'minna_sync_meta_v1';
   const THEME_KEY = 'minna_theme_v1';
 
   const VOCAB = window.MINNA_VOCAB || [];
@@ -17,6 +18,7 @@
   const REF = window.MINNA_REFERENCE || { conjugationChapters: [], counterGroups: [], particles: [], particleQuiz: [] };
   const LESSONS = window.MINNA_LESSONS || [];
   const LESSON_MAP = Object.fromEntries(LESSONS.map(l => [l.lesson, l]));
+  const MONDAI_MAP = window.MINNA_LESSONS_MONDAI || {};
   const N3_PACK = window.MINNA_N3_PACK || { podcasts: [], passages: [] };
 
   const ICONS = {
@@ -32,6 +34,7 @@
     download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>',
   };
 
   const VERB_FORM_META = [
@@ -205,13 +208,33 @@
     return out;
   }
 
-  // ---------- Persistence ----------
+  // ---------- Persistence & Cloud Sync Bridge ----------
+
+  let suppressCloudPush = false;
+
+  function loadSyncMeta() {
+    try {
+      const m = JSON.parse(localStorage.getItem(SYNC_META_KEY) || '{}') || {};
+      return {
+        globalResetAt: m.globalResetAt || 0,
+        deletedLogIds: (m.deletedLogIds && typeof m.deletedLogIds === 'object') ? m.deletedLogIds : {},
+      };
+    } catch {
+      return { globalResetAt: 0, deletedLogIds: {} };
+    }
+  }
+  function saveSyncMeta(meta) {
+    try { localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta)); } catch {}
+  }
 
   function loadProgress() {
     try { return JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}') || {}; } catch { return {}; }
   }
   function saveProgress(p) {
     try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(p)); } catch {}
+    if (!suppressCloudPush && window.MinnaCloudSync) {
+      window.MinnaCloudSync.schedulePush(getCloudLocalPayload, applyCloudMergedPayload);
+    }
   }
   function loadDailyLogs() {
     try {
@@ -221,10 +244,46 @@
   }
   function saveDailyLogs(logs) {
     try { localStorage.setItem(DAILY_LOGS_KEY, JSON.stringify(logs)); } catch {}
+    if (!suppressCloudPush && window.MinnaCloudSync) {
+      window.MinnaCloudSync.schedulePush(getCloudLocalPayload, applyCloudMergedPayload);
+    }
   }
   function loadTheme() {
     try { const t = localStorage.getItem(THEME_KEY); if (t === 'dark' || t === 'light') return t; } catch {}
     return 'light';
+  }
+
+  function getCloudLocalPayload() {
+    return {
+      version: 3,
+      updatedAt: Date.now(),
+      globalResetAt: state.syncMeta.globalResetAt || 0,
+      deletedLogIds: state.syncMeta.deletedLogIds || {},
+      progress: state.progress || {},
+      dailyLogs: state.dailyLogs || [],
+    };
+  }
+
+  function applyCloudMergedPayload(merged) {
+    if (!merged || typeof merged !== 'object') return;
+    suppressCloudPush = true;
+    try {
+      state.progress = merged.progress || {};
+      state.dailyLogs = Array.isArray(merged.dailyLogs) ? merged.dailyLogs : [];
+      state.syncMeta = {
+        globalResetAt: merged.globalResetAt || 0,
+        deletedLogIds: merged.deletedLogIds || {},
+      };
+      saveProgress(state.progress);
+      saveDailyLogs(state.dailyLogs);
+      saveSyncMeta(state.syncMeta);
+    } finally {
+      suppressCloudPush = false;
+    }
+    if (state.view === 'review') {
+      buildReviewQueue(state.reviewQueueMode);
+    }
+    render();
   }
 
   // ---------- Dictation Timers & Canvas Runtime ----------
@@ -254,6 +313,8 @@
     theme: loadTheme(),
     progress: loadProgress(),
     dailyLogs: loadDailyLogs(),
+    syncMeta: loadSyncMeta(),
+    mondaiShowAns: {},       // key `${lesson}:${num}` -> true (or 'all')
 
     // Topics & Scenarios
     activeTopicId: null,
@@ -423,6 +484,7 @@
     rec.lv = syncLvFromDots(rec);
     const eb = computeEbbinghaus(rec.err, rec.gold);
     rec.due = Date.now() + eb.ms;
+    rec.updatedAt = Date.now();
     state.progress[id] = rec;
     saveProgress(state.progress);
     return { rec, eb, wasMax };
@@ -444,6 +506,7 @@
     rec.lv = syncLvFromDots(rec);
     const eb = computeEbbinghaus(rec.err, rec.gold);
     rec.due = Date.now() + eb.ms;
+    rec.updatedAt = Date.now();
     state.progress[id] = rec;
     saveProgress(state.progress);
     return { rec, eb, event };
@@ -456,6 +519,7 @@
     rec.reviews = (rec.reviews || 0) + 1;
     rec.lv = syncLvFromDots(rec);
     rec.due = Date.now() + 6 * 3600 * 1000; // 6 hours
+    rec.updatedAt = Date.now();
     state.progress[id] = rec;
     saveProgress(state.progress);
     return { rec };
@@ -469,6 +533,7 @@
     rec.touched = false;
     rec.lv = 0;
     rec.due = 0;
+    rec.updatedAt = Date.now();
     state.progress[id] = rec;
     saveProgress(state.progress);
   }
@@ -617,6 +682,7 @@
   function undoDailyLog(logId) {
     const log = state.dailyLogs.find(x => x.id === logId);
     if (!log) return null;
+    const nowTs = Date.now();
     for (const it of (log.items || [])) {
       if (!it || !it.id) continue;
       const rec = Object.assign({}, getRecord(it.id));
@@ -629,10 +695,13 @@
       } else if (typeof it.dueBefore === 'number') {
         rec.due = it.dueBefore;
       } else {
-        rec.due = Date.now() + computeEbbinghaus(rec.err, rec.gold).ms;
+        rec.due = nowTs + computeEbbinghaus(rec.err, rec.gold).ms;
       }
+      rec.updatedAt = nowTs;
       state.progress[it.id] = rec;
     }
+    state.syncMeta.deletedLogIds[logId] = nowTs;
+    saveSyncMeta(state.syncMeta);
     saveProgress(state.progress);
     state.dailyLogs = state.dailyLogs.filter(x => x.id !== logId);
     saveDailyLogs(state.dailyLogs);
@@ -677,6 +746,7 @@
         rec.gold = 0; rec.touched = true; rec.lv = 1;
         rec.due = now + computeEbbinghaus(rec.err, 0).ms;
       }
+      rec.updatedAt = now;
       state.progress[id] = rec;
       count++;
     }
@@ -706,6 +776,7 @@
     if (!id) return;
     const rec = Object.assign({}, getRecord(id));
     rec.star = !rec.star;
+    rec.updatedAt = Date.now();
     state.progress[id] = rec;
     saveProgress(state.progress);
   }
@@ -2110,7 +2181,8 @@
         </div>
 
         ${curTrack ? `
-          <audio id="lesson-audio-el" class="audio-player-native" controls playsinline preload="none" src="${esc(audioSrc)}" ${state.listenLoop ? 'loop' : ''}></audio>
+          <audio id="lesson-audio-el" class="audio-player-native" controls playsinline preload="metadata" src="${esc(audioSrc)}" ${state.listenLoop ? 'loop' : ''}></audio>
+          <div id="lesson-audio-status" class="audio-live-status" style="display:none"></div>
           ${state.listenAudioError && state.listenSource === 'local' ? `
             <div class="audio-offline-warn">
               <span>未在本地 ./audio/ 找到 ${esc(curTrack.file)}。请双击文件夹中的「下载全部音频到本地.bat」批量下载，或点击右侧切回在线播放。</span>
@@ -2118,7 +2190,7 @@
             </div>
           ` : ''}
           <div style="font-size:12px;color:var(--ink-muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:4px">
-            <span>当前音轨：${esc(curTrack.file)}（全量离线下载请双击文件夹内的「下载全部音频到本地.bat」）</span>
+            <span>当前音轨：${esc(curTrack.file)}（3A 日本官网直连首次缓冲约 2–4 秒；本地播放 0 延迟）</span>
             <div class="chip-row">
               <button class="btn btn-sm" type="button" data-start-dict="lesson:${lesson.lesson}">听写第 ${lesson.lesson} 课单词</button>
               <button class="btn btn-sm" type="button" data-start-study="lesson:${lesson.lesson}">刷第 ${lesson.lesson} 课闪卡</button>
@@ -2163,6 +2235,60 @@
         </div>
         <div class="script-list">${renderScriptBlock(lesson.reibun || [], false, 'reibun')}</div>
       </section>
+
+      ${(() => {
+        const mondaiList = MONDAI_MAP[String(lesson.lesson)] || MONDAI_MAP[lesson.lesson] || [];
+        if (!mondaiList.length) return '';
+        const allExpanded = mondaiList.every(m => !!state.mondaiShowAns[`${lesson.lesson}:${m.num}`]);
+        return `<section class="textbook-section">
+          <div class="textbook-section-head">
+            <div><span class="badge badge-g3">問題</span> <strong style="margin-left:6px">第 ${lesson.lesson} 课 · 课后听力练习（共 ${mondaiList.length} 题，对应上方問題音轨）</strong></div>
+            <button class="btn btn-sm" type="button" data-mondai-toggle-all="${lesson.lesson}">${allExpanded ? '全部隐藏参考答案' : '全部展开参考答案'}</button>
+          </div>
+          <div class="mondai-grid">
+            ${mondaiList.map(m => {
+              const mKey = `${lesson.lesson}:${m.num}`;
+              const showAns = !!state.mondaiShowAns[mKey];
+              const isTrackActive = safeTrackIdx === m.trackIdx;
+              return `<div class="mondai-card ${isTrackActive ? 'is-active-track' : ''}">
+                <div class="mondai-card-head">
+                  <div class="chip-row">
+                    <span class="badge ${isTrackActive ? 'badge-g1' : 'badge-neutral'} mono">問題 ${m.num}</span>
+                    <span class="badge badge-amber">${esc(m.type || '听力练习')}</span>
+                    <strong style="font-size:14px">${esc(m.title)}</strong>
+                  </div>
+                  <div class="chip-row">
+                    ${tracks[m.trackIdx] ? `<button class="btn btn-sm ${isTrackActive ? 'btn-primary' : ''}" type="button" data-play-lesson-track="${m.trackIdx}">${ICONS.speaker} ${isTrackActive ? '当前音轨' : `听問題 ${m.num} 音频`}</button>` : ''}
+                    <button class="btn btn-sm" type="button" data-mondai-toggle-ans="${esc(mKey)}">${showAns ? '隐藏答案' : '显示参考答案'}</button>
+                  </div>
+                </div>
+                ${m.tip ? `<p class="mondai-tip">听辨要点：${esc(m.tip)}</p>` : ''}
+                ${(m.items || []).map((it, idx) => `<div class="mondai-item">
+                  <div class="mondai-row">
+                    <button class="speak-btn sm" type="button" data-speak="${esc((it.qKana || it.q || '').replace(/—/g, '。'))}" title="朗读本题">${ICONS.speaker}</button>
+                    <span class="mono" style="font-size:12px;color:var(--ink-muted);padding-top:3px;min-width:20px">${idx + 1})</span>
+                    <div class="script-body">
+                      <div class="script-jp jp ${state.listenHideJp ? 'blind-hidden' : ''}" data-peek-toggle="1">${highlightJapaneseText(it.q, null, state.listenHighlight)}</div>
+                      ${state.listenShowKana && it.qKana ? `<div class="script-kana jp ${state.listenHideJp ? 'blind-hidden' : ''}" data-peek-toggle="1">${esc(it.qKana)}</div>` : ''}
+                      ${it.qZh ? `<div class="script-zh ${state.listenHideZh ? 'blind-hidden' : ''}" data-peek-toggle="1">${esc(it.qZh)}</div>` : ''}
+                    </div>
+                  </div>
+                  ${showAns ? `<div class="mondai-ans-box">
+                    <div class="mondai-row">
+                      <button class="speak-btn sm" type="button" data-speak="${esc((it.aKana || it.a || '').replace(/[（(][^）)]*[）)]/g, '').replace(/[○×]/g, ''))}" title="朗读参考答案">${ICONS.speaker}</button>
+                      <div class="script-body">
+                        <div class="jp" style="font-size:14px;font-weight:600;color:var(--ok)">${highlightJapaneseText(it.a, null, state.listenHighlight)}</div>
+                        ${state.listenShowKana && it.aKana ? `<div class="script-kana jp">${esc(it.aKana)}</div>` : ''}
+                        ${it.aZh ? `<div class="script-zh">${esc(it.aZh)}</div>` : ''}
+                      </div>
+                    </div>
+                  </div>` : ''}
+                </div>`).join('')}
+              </div>`;
+            }).join('')}
+          </div>
+        </section>`;
+      })()}
     `;
   }
 
@@ -2206,11 +2332,11 @@
               <h2 style="margin:0;font-size:19px" class="jp">${esc(curPassage.jpTitle)}</h2>
               <p style="margin:4px 0 0;font-size:13px;color:var(--ink-secondary)">${esc(curPassage.summary)}</p>
             </div>
-            <button class="btn btn-sm btn-primary" type="button" data-speak="${esc((curPassage.sentences || []).map(s => s.kana || s.jp).join('。'))}">${ICONS.speaker} 朗读全文</button>
+            <button class="btn btn-sm btn-primary" type="button" data-seq-read="n3_passage">${ICONS.speaker} 逐句连读全文</button>
           </div>
 
           <div class="script-list" style="margin-bottom:18px">
-            ${(curPassage.sentences || []).map((s, i) => `<div class="script-line">
+            ${(curPassage.sentences || []).map((s, i) => `<div class="script-line" data-seq-line="n3_passage:${i}">
               <button class="speak-btn sm" type="button" data-speak="${esc(s.kana || s.jp)}" title="朗读此句">${ICONS.speaker}</button>
               <div class="mono" style="font-size:12px;color:var(--ink-muted);padding-top:4px;min-width:18px">${i + 1}.</div>
               <div class="script-body">
@@ -2264,7 +2390,8 @@
             </div>
             ${renderAudioSourceBar(curPod.mp3, curPod.id + '.mp3')}
             <p style="margin:6px 0 8px;font-size:13px;color:var(--ink-secondary)">${esc(curPod.summary)}</p>
-            <audio id="podcast-audio-el" class="audio-player-native" controls playsinline preload="none" src="${esc(podSrc)}"></audio>
+            <audio id="podcast-audio-el" class="audio-player-native" controls playsinline preload="metadata" src="${esc(podSrc)}"></audio>
+            <div id="podcast-audio-status" class="audio-live-status" style="display:none"></div>
             ${state.listenAudioError && state.listenSource === 'local' ? `
               <div class="audio-offline-warn">
                 <span>未在本地 ./audio/podcasts/ 找到 ${esc(curPod.id)}.mp3。请运行「下载全部音频到本地.bat」选 [2]，或切回在线播放。</span>
@@ -2272,6 +2399,29 @@
               </div>
             ` : ''}
           </div>
+
+          ${curPod.script && curPod.script.length ? `
+            <div style="margin-bottom:16px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+                <div>
+                  <span class="badge badge-amber">本集精编双语口语稿</span>
+                  <span style="font-size:12px;color:var(--ink-muted);margin-left:6px">含本集全部核心语法与高亮词（海外原版 MP3 若缓冲较慢，可直接点此秒播连读；原版完整逐字 PDF 需在作者 Patreon 获取）</span>
+                </div>
+                <button class="btn btn-sm btn-primary" type="button" data-seq-read="pod_script">${ICONS.speaker} 连读本集文稿</button>
+              </div>
+              <div class="script-list">
+                ${curPod.script.map((s, i) => `<div class="script-line" data-seq-line="pod_script:${i}">
+                  <button class="speak-btn sm" type="button" data-speak="${esc(s.kana || s.jp)}" title="朗读此句">${ICONS.speaker}</button>
+                  <div class="mono" style="font-size:12px;color:var(--ink-muted);padding-top:4px;min-width:18px">${i + 1}.</div>
+                  <div class="script-body">
+                    <div class="script-jp jp ${state.listenHideJp ? 'blind-hidden' : ''}" data-peek-toggle="1">${highlightJapaneseText(s.jp, curPod.keywords, state.listenHighlight)}</div>
+                    ${state.listenShowKana && s.kana ? `<div class="script-kana jp ${state.listenHideJp ? 'blind-hidden' : ''}" data-peek-toggle="1">${esc(s.kana)}</div>` : ''}
+                    <div class="script-zh ${state.listenHideZh ? 'blind-hidden' : ''}" data-peek-toggle="1">${esc(s.zh)}</div>
+                  </div>
+                </div>`).join('')}
+              </div>
+            </div>
+          ` : ''}
 
           <div class="grammar-grid" style="margin-bottom:14px">
             ${(curPod.focusGrammar || []).map(fg => `<div class="grammar-card">
@@ -3220,19 +3370,61 @@
     </div>`;
   }
 
+  function formatSyncTime(ts) {
+    if (!ts) return '尚未同步';
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
   function renderSettingsModal() {
     if (!state.showSettings) return '';
     const cfg = window.MinnaAudio.getSettings();
     const st = computeStats();
+    const cloud = window.MinnaCloudSync ? window.MinnaCloudSync.getStatus() : { configured: false, state: 'off', message: '未开启' };
+    const tokenNewUrl = 'https://github.com/settings/tokens/new?scopes=gist&description=MinnaNihongoSync';
     return `<div class="popover-backdrop" id="settings-backdrop">
       <div class="modal-card" role="dialog" aria-label="发音与进度设置">
         <div class="modal-head">
-          <h3>发音与进度设置</h3>
+          <h3>发音、云同步与进度设置</h3>
           <button class="icon-btn" type="button" data-close-settings="1">${ICONS.close}</button>
         </div>
         <div style="padding:8px 12px;margin-bottom:8px;border-radius:6px;background:var(--ok-bg);color:var(--ok);font-size:12px">
-          ✓ 学习进度已自动实时保存至本浏览器（已掌握 ${st.mastered + st.extraMastered} 词 · 收藏 ${st.starred} 词）
+          ✓ 本地进度实时保存（已掌握 ${st.mastered + st.extraMastered} 词 · 收藏 ${st.starred} 词 · 日志 ${state.dailyLogs.length} 条）
         </div>
+
+        <div class="cloud-sync-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="sync-dot ${esc(cloud.state)}"></span>
+              <strong style="font-size:14px">GitHub 私有云端同步（免费·跨设备自动共享）</strong>
+            </div>
+            <span class="mono" style="font-size:11px;color:var(--ink-secondary)">${cloud.configured ? esc(cloud.message) + ' · ' + formatSyncTime(cloud.lastSyncAt) : '未连接'}</span>
+          </div>
+          ${cloud.configured ? `
+            <div style="font-size:12px;color:var(--ink-secondary);line-height:1.5">
+              已绑定账号 <strong>@${esc(cloud.login || 'GitHub')}</strong>（私有 Gist 加密存档，仅你本人可见，电脑与 iPhone 自动实时同步）。
+              ${cloud.lastError ? `<div style="color:var(--bad);margin-top:4px">上次错误：${esc(cloud.lastError)}</div>` : ''}
+            </div>
+            <div class="chip-row">
+              <button class="btn btn-sm btn-primary" type="button" data-cloud-sync-now="1" ${cloud.state === 'syncing' ? 'disabled' : ''}>${cloud.state === 'syncing' ? '同步中…' : '立即同步'}</button>
+              <button class="btn btn-sm" type="button" data-cloud-copy-link="1">复制手机一键配对链接</button>
+              <button class="btn btn-sm" type="button" data-cloud-disconnect="1" style="color:var(--bad)">断开</button>
+            </div>
+          ` : `
+            <div style="font-size:12px;color:var(--ink-secondary);line-height:1.6">
+              只需 15 秒配置一次，电脑与 iPhone 永远共享同一份云端进度（存在你自己的私有 GitHub Gist 中，完全免费且他人不可见）：<br>
+              ① 点 <a href="${tokenNewUrl}" target="_blank" rel="noopener" style="color:var(--brand);font-weight:600">生成仅含 gist 权限的 Token ↗</a>（滑到底点 Generate token 并复制）<br>
+              ② 粘贴到下方点「连接并同步」，随后点「复制手机一键配对链接」发到 iPhone 点一下即可！
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="search-input" id="cloud-token-input" type="password" autocomplete="off" placeholder="粘贴 ghp_ 开头的 GitHub Token..." style="flex:1;min-width:180px">
+              <button class="btn btn-primary btn-sm" type="button" data-cloud-connect="1" style="height:36px">连接并同步</button>
+            </div>
+            ${cloud.lastError ? `<div style="font-size:12px;color:var(--bad)">${esc(cloud.lastError)}</div>` : ''}
+          `}
+        </div>
+
         <div class="setting-row">
           <div><div class="setting-title">单词发音引擎</div><div class="setting-desc">想要 0 延迟秒播，选「系统本地语音」或下载后的「本地离线 MP3」</div></div>
           <select class="select-input" id="set-audio-engine">
@@ -3276,14 +3468,34 @@
     try { localStorage.setItem(THEME_KEY, state.theme); } catch {}
   }
 
+  function setAudioLiveStatus(elId, cls, text) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (!text) { el.style.display = 'none'; return; }
+    el.className = 'audio-live-status ' + (cls || '');
+    el.textContent = text;
+    el.style.display = 'inline-flex';
+  }
+
   function syncAudioElements() {
-    for (const id of ['lesson-audio-el', 'podcast-audio-el']) {
-      const a = document.getElementById(id);
+    const pairs = [
+      { id: 'lesson-audio-el', statusId: 'lesson-audio-status', hint: '3A 日本原版音频' },
+      { id: 'podcast-audio-el', statusId: 'podcast-audio-status', hint: '海外播客音频' },
+    ];
+    for (const p of pairs) {
+      const a = document.getElementById(p.id);
       if (!a) continue;
       a.playbackRate = state.listenRate;
-      if (id === 'lesson-audio-el') a.loop = state.listenLoop;
+      if (p.id === 'lesson-audio-el') a.loop = state.listenLoop;
+      a.onloadstart = () => setAudioLiveStatus(p.statusId, 'is-loading', `⏳ 正在连接${p.hint}…`);
+      a.onwaiting = () => setAudioLiveStatus(p.statusId, 'is-loading', `⏳ 网络缓冲中（若较慢可点下方逐句朗读秒播）…`);
+      a.onstalled = () => setAudioLiveStatus(p.statusId, 'is-warn', `⚠ 海外音频加载较慢，请稍候或直接点下方逐句精读`);
+      a.oncanplay = () => setAudioLiveStatus(p.statusId, '', '');
+      a.onplaying = () => setAudioLiveStatus(p.statusId, 'is-playing', `▶ 正在播放（${a.playbackRate}×）`);
+      a.onpause = () => setAudioLiveStatus(p.statusId, '', '');
       a.onerror = () => {
-        if (!state.listenAudioError) {
+        setAudioLiveStatus(p.statusId, 'is-warn', `⚠ 音频加载失败：可切换音频源或使用下方逐句精读`);
+        if (!state.listenAudioError && state.listenSource === 'local') {
           state.listenAudioError = true;
           render();
         }
@@ -3419,6 +3631,12 @@
             <button class="nav-tab ${state.view === 'quiz' ? 'active' : ''}" type="button" data-nav="quiz">测验</button>
           </nav>
           <div class="topbar-actions">
+            ${(() => {
+              const c = window.MinnaCloudSync ? window.MinnaCloudSync.getStatus() : { configured: false, state: 'off' };
+              const title = c.configured ? `云同步：${c.message}（点击立即同步）` : '开启 GitHub 云端同步（跨设备共享记录）';
+              const label = c.configured ? (c.state === 'syncing' ? '同步中' : '已同步') : '云同步';
+              return `<button class="icon-btn" type="button" data-cloud-topbar="1" title="${esc(title)}"><span class="sync-dot ${esc(c.state)}"></span>${ICONS.cloud}<span>${label}</span></button>`;
+            })()}
             <button class="icon-btn" type="button" data-open-search="1" title="全局搜词 (Ctrl+K 或 /)">${ICONS.search}<span>搜词</span></button>
             <button class="icon-btn" type="button" data-open-download="1" title="离线音频下载与播放提速">${ICONS.download}<span>离线下载</span></button>
             <button class="icon-btn" type="button" data-open-settings="1" title="发音与进度设置">${ICONS.settings}</button>
@@ -3499,9 +3717,22 @@
       return;
     }
     stopSeqRead();
-    const lesson = LESSON_MAP[state.listenLesson];
-    if (!lesson || !Array.isArray(lesson[secKey])) return;
-    const lines = lesson[secKey]
+
+    let rawItems = [];
+    if (secKey === 'n3_passage') {
+      const passages = N3_PACK.passages || [];
+      const cur = passages.find(p => p.id === state.activeN3PassageId) || passages[0];
+      rawItems = (cur && cur.sentences) || [];
+    } else if (secKey === 'pod_script') {
+      const podcasts = N3_PACK.podcasts || [];
+      const cur = podcasts.find(p => p.id === state.activePodcastId) || podcasts[0];
+      rawItems = (cur && cur.script) || [];
+    } else {
+      const lesson = LESSON_MAP[state.listenLesson];
+      rawItems = (lesson && Array.isArray(lesson[secKey])) ? lesson[secKey] : [];
+    }
+
+    const lines = rawItems
       .map((item, idx) => ({ item, idx }))
       .filter(x => !x.item.divider && (x.item.kana || x.item.jp));
     if (!lines.length) return;
@@ -3516,6 +3747,11 @@
         showToast('本节连读完成');
         return;
       }
+      // Preload upcoming 2 sentences in background so playback never stalls between lines!
+      if (window.MinnaAudio && window.MinnaAudio.preload) {
+        const upcoming = lines.slice(seqReadActive.pos, seqReadActive.pos + 3).map(x => (x.item.kana || x.item.jp).replace(/—/g, '。'));
+        window.MinnaAudio.preload(upcoming);
+      }
       const { item, idx } = lines[seqReadActive.pos];
       document.querySelectorAll('.script-line.is-reading').forEach(el => el.classList.remove('is-reading'));
       const rowEl = document.querySelector(`[data-seq-line="${secKey}:${idx}"]`);
@@ -3524,7 +3760,7 @@
       speakText(txt, rowEl ? rowEl.querySelector('.speak-btn') : null, () => {
         if (!seqReadActive || seqReadActive.sectionKey !== secKey) return;
         seqReadActive.pos++;
-        seqReadTimer = setTimeout(speakStep, 550);
+        seqReadTimer = setTimeout(speakStep, 420);
       });
     };
     speakStep();
@@ -3913,11 +4149,18 @@
     }
     if (e.target.closest('[data-log-clear-all]')) {
       if (!confirm(`确定清空全部 ${state.dailyLogs.length} 条历史日志吗？（仅删日志，不影响当前点数；如需还原点数请点单条记录的「撤回并还原点数」）`)) return;
+      const nowTs = Date.now();
+      for (const lg of state.dailyLogs) {
+        if (lg && lg.id) state.syncMeta.deletedLogIds[lg.id] = nowTs;
+      }
+      saveSyncMeta(state.syncMeta);
       state.dailyLogs = []; saveDailyLogs(state.dailyLogs); render(); showToast('已清空全部历史日志'); return;
     }
     const logDel = e.target.closest('[data-log-delete]');
     if (logDel) {
       const lid = logDel.getAttribute('data-log-delete');
+      state.syncMeta.deletedLogIds[lid] = Date.now();
+      saveSyncMeta(state.syncMeta);
       state.dailyLogs = state.dailyLogs.filter(x => x.id !== lid);
       saveDailyLogs(state.dailyLogs); render(); showToast('已删除该条历史记录'); return;
     }
@@ -4316,6 +4559,31 @@
     if (lLesson) { state.listenLesson = parseInt(lLesson.getAttribute('data-listen-lesson'), 10); state.listenTrackIdx = 0; state.listenAudioError = false; render(); return; }
     const lTrack = e.target.closest('[data-listen-track]');
     if (lTrack) { state.listenTrackIdx = parseInt(lTrack.getAttribute('data-listen-track'), 10); state.listenAudioError = false; render(); return; }
+    const playTrack = e.target.closest('[data-play-lesson-track]');
+    if (playTrack) {
+      state.listenTrackIdx = parseInt(playTrack.getAttribute('data-play-lesson-track'), 10);
+      state.listenAudioError = false;
+      render();
+      setTimeout(() => {
+        const a = document.getElementById('lesson-audio-el');
+        if (a) { a.play().catch(() => {}); }
+      }, 60);
+      return;
+    }
+    const mAns = e.target.closest('[data-mondai-toggle-ans]');
+    if (mAns) {
+      const mk = mAns.getAttribute('data-mondai-toggle-ans');
+      state.mondaiShowAns[mk] = !state.mondaiShowAns[mk];
+      render(); return;
+    }
+    const mAll = e.target.closest('[data-mondai-toggle-all]');
+    if (mAll) {
+      const lnum = mAll.getAttribute('data-mondai-toggle-all');
+      const mList = MONDAI_MAP[String(lnum)] || MONDAI_MAP[parseInt(lnum, 10)] || [];
+      const allOn = mList.every(m => !!state.mondaiShowAns[`${lnum}:${m.num}`]);
+      for (const m of mList) state.mondaiShowAns[`${lnum}:${m.num}`] = !allOn;
+      render(); return;
+    }
     const lSrc = e.target.closest('[data-listen-source]');
     if (lSrc) { state.listenSource = lSrc.getAttribute('data-listen-source'); state.listenAudioError = false; render(); return; }
     if (e.target.closest('[data-pick-local-audio]')) {
@@ -4452,6 +4720,55 @@
       return;
     }
 
+    // Cloud Sync Actions (GitHub Private Gist)
+    if (e.target.closest('[data-cloud-topbar]')) {
+      const st = window.MinnaCloudSync ? window.MinnaCloudSync.getStatus() : { configured: false };
+      if (!st.configured) {
+        state.showSettings = true; renderModals(); return;
+      }
+      window.MinnaCloudSync.syncNow(getCloudLocalPayload, applyCloudMergedPayload, { push: true }).then(res => {
+        if (res.ok) showToast('✓ 已与 GitHub 云端同步最新进度');
+        else if (res.error) showToast('云同步失败：' + res.error);
+      });
+      return;
+    }
+    if (e.target.closest('[data-cloud-connect]') && window.MinnaCloudSync) {
+      const inp = document.getElementById('cloud-token-input');
+      const tk = inp ? inp.value.trim() : '';
+      if (!tk) { showToast('请先粘贴 GitHub Token'); return; }
+      window.MinnaCloudSync.connect(tk, getCloudLocalPayload, applyCloudMergedPayload).then(res => {
+        renderModals();
+        if (res.ok) showToast(res.created ? '✓ 已创建私有云端存档，以后自动同步！' : '✓ 已连接云端并合并最新进度！');
+        else showToast('连接失败：' + (res.error || '请检查 Token 与网络'));
+      }).catch(err => showToast('连接失败：' + (err && err.message ? err.message : '未知错误')));
+      return;
+    }
+    if (e.target.closest('[data-cloud-sync-now]') && window.MinnaCloudSync) {
+      window.MinnaCloudSync.syncNow(getCloudLocalPayload, applyCloudMergedPayload, { push: true }).then(res => {
+        renderModals();
+        if (res.ok) showToast('✓ 云端同步完成');
+        else if (res.error) showToast('同步失败：' + res.error);
+      });
+      return;
+    }
+    if (e.target.closest('[data-cloud-copy-link]') && window.MinnaCloudSync) {
+      const url = window.MinnaCloudSync.buildShareSyncUrl();
+      if (!url) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => showToast('✓ 已复制配对链接！发到 iPhone 打开一次即可自动同步')).catch(() => prompt('请手动复制此链接发到 iPhone 打开一次：', url));
+      } else {
+        prompt('请手动复制此链接发到 iPhone 打开一次：', url);
+      }
+      return;
+    }
+    if (e.target.closest('[data-cloud-disconnect]') && window.MinnaCloudSync) {
+      if (!confirm('确定断开本设备的 GitHub 云同步吗？（本地和云端记录都不会丢失）')) return;
+      window.MinnaCloudSync.disconnect();
+      render();
+      showToast('已断开云同步');
+      return;
+    }
+
     // Theme & Settings
     if (e.target.closest('[data-toggle-theme]')) { state.theme = state.theme === 'light' ? 'dark' : 'light'; applyTheme(); render(); return; }
     if (e.target.closest('[data-open-settings]')) { state.showSettings = true; renderModals(); return; }
@@ -4473,6 +4790,9 @@
     }
     if (e.target.closest('[data-reset-progress]')) {
       if (confirm('确定要清空所有掌握进度、收藏记录与每日学习日志吗？此操作不可撤销。')) {
+        state.syncMeta.globalResetAt = Date.now();
+        state.syncMeta.deletedLogIds = {};
+        saveSyncMeta(state.syncMeta);
         state.progress = {}; saveProgress(state.progress);
         state.dailyLogs = []; saveDailyLogs(state.dailyLogs);
         state.reviewQueue = []; state.reviewBatchTouched = {}; state.reviewBatchMarked = {}; state.reviewBatchRevealed = {};
@@ -4695,4 +5015,35 @@
   });
 
   render();
+
+  // Boot GitHub Private Gist Cloud Sync (auto-pair from #cloud_token=... + auto-pull on open & app resume)
+  if (window.MinnaCloudSync) {
+    window.MinnaCloudSync.onStatusChange(() => {
+      // Update topbar cloud badge & settings modal cleanly without disturbing active <audio>
+      const btn = document.querySelector('[data-cloud-topbar]');
+      if (btn) {
+        const c = window.MinnaCloudSync.getStatus();
+        const dot = btn.querySelector('.sync-dot');
+        const sp = btn.querySelector('span:last-child');
+        if (dot) dot.className = 'sync-dot ' + c.state;
+        if (sp) sp.textContent = c.configured ? (c.state === 'syncing' ? '同步中' : '已同步') : '云同步';
+      }
+      if (state.showSettings) renderModals();
+    });
+    const pairedNow = window.MinnaCloudSync.consumeHashPairing();
+    const initStatus = window.MinnaCloudSync.getStatus();
+    if (initStatus.configured) {
+      window.MinnaCloudSync.syncNow(getCloudLocalPayload, applyCloudMergedPayload, { push: pairedNow }).then(res => {
+        if (pairedNow && res.ok) showToast('✓ iPhone/设备云同步配对成功，进度已拉取！');
+      });
+    }
+    let lastResumePull = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!window.MinnaCloudSync.getStatus().configured) return;
+      if (Date.now() - lastResumePull < 15000) return;
+      lastResumePull = Date.now();
+      window.MinnaCloudSync.syncNow(getCloudLocalPayload, applyCloudMergedPayload, { push: false });
+    });
+  }
 })();
