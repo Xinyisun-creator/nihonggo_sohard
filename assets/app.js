@@ -382,7 +382,7 @@
     lessonSearch: '',
     lessonPosSelected: [],
     lessonOnlyStarred: false,
-    expandedVerbIds: {},
+    collapsedVerbIds: {},        // verbs default to expanded 5-form view; click to collapse
 
     // Quiz
     quizScope: 'all',
@@ -392,7 +392,7 @@
 
     // Review & Error Words Center (Multi-Modal + Daily History Logs!)
     reviewSubtab: 'session',        // 'session' | 'browse' | 'logs'
-    reviewCarryMode: 'flashcard',   // 'flashcard' | 'batch_table'
+    reviewCarryMode: 'batch_table', // default to same verb-table layout as 「动词变形」!
     reviewBrowseFilter: 'err',      // 'err' | 'due' | 'learning' | 'mastered' | 'untouched'
     reviewSearch: '',
     reviewQueueMode: 'due',         // 'due' | 'err' | 'learning'
@@ -454,16 +454,12 @@
   }
 
   function computeEbbinghaus(err, gold) {
-    const MIN = 60 * 1000;
-    const HOUR = 60 * MIN;
-    const DAY = 24 * HOUR;
-    if (err >= 4) return { ms: 5 * MIN, label: '5 分钟后' };
-    if (err === 3) return { ms: 15 * MIN, label: '15 分钟后' };
-    if (err === 2) return { ms: 30 * MIN, label: '30 分钟后' };
-    if (err === 1) return { ms: 2 * HOUR, label: '2 小时后' };
-    if (gold === 0) return { ms: 12 * HOUR, label: '12 小时后' };
-    if (gold === 1) return { ms: 1 * DAY, label: '1 天后' };
-    if (gold === 2) return { ms: 3 * DAY, label: '3 天后' };
+    const DAY = 24 * 60 * 60 * 1000;
+    // 上班族友好曲线：最低间隔为 1 天（错词明天统一过一遍，按灰点数从高到低排序）
+    if (err >= 1) return { ms: 1 * DAY, label: '1 天后' };
+    if (gold === 0) return { ms: 1 * DAY, label: '1 天后' };
+    if (gold === 1) return { ms: 2 * DAY, label: '2 天后' };
+    if (gold === 2) return { ms: 4 * DAY, label: '4 天后' };
     if (gold === 3) return { ms: 7 * DAY, label: '7 天后' };
     return { ms: 30 * DAY, label: '30 天后抽查' };
   }
@@ -520,7 +516,7 @@
     rec.touched = true;
     rec.reviews = (rec.reviews || 0) + 1;
     rec.lv = syncLvFromDots(rec);
-    rec.due = Date.now() + 6 * 3600 * 1000; // 6 hours
+    rec.due = Date.now() + 24 * 3600 * 1000; // 1 day minimum threshold
     rec.updatedAt = Date.now();
     state.progress[id] = rec;
     saveProgress(state.progress);
@@ -956,9 +952,60 @@
     </div>`;
   }
 
+  function renderStandardVerbTable(words) {
+    return `<div class="verb-table-wrap">
+      <table class="verb-table">
+        <thead>
+          <tr>
+            <th style="width:44px">听</th>
+            <th>中文释义 / 来源</th>
+            <th>分类</th>
+            <th>原形 (辞书形)</th>
+            <th>ます形</th>
+            <th>て形</th>
+            <th>ない形</th>
+            <th>た形</th>
+            <th style="width:128px">错误/记牢</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${words.map(w => {
+            const rec = getRecord(w.id);
+            return `<tr>
+              <td><button class="speak-btn sm" type="button" data-speak="${esc(w.forms.masu.kana)}" data-speak-id="${esc(w.id)}" title="听ます形发音">${ICONS.speaker}</button></td>
+              <td>
+                <button class="cell-clickable" type="button" data-word-detail="${esc(w.id)}" title="查看词条详情">
+                  <span style="font-weight:600">${esc(w.zh)}</span>
+                  <span style="font-size:11px;color:var(--ink-muted)" class="mono">${w.lesson ? 'L' + String(w.lesson).padStart(2, '0') : '情景拓展'}</span>
+                </button>
+              </td>
+              <td>${verbGroupBadge(w.verbGroup)}</td>
+              ${VERB_FORM_META.map(m => {
+                const f = w.forms[m.key];
+                const ttsVal = (f.kana || f.text).replace(/\s+/g, '');
+                return `<td>
+                  <button class="verb-cell-btn" type="button" data-speak="${esc(ttsVal)}" data-speak-id="${esc(w.id + '_' + m.key)}" title="点击朗读 ${esc(m.label)}">
+                    <span class="verb-cell-main jp">${esc(f.text)}</span>
+                    <span class="verb-cell-kana jp">${esc(f.kana)}</span>
+                  </button>
+                </td>`;
+              }).join('')}
+              <td>
+                <div style="display:flex;align-items:center;gap:4px">
+                  <button class="star-btn ${rec.star ? 'starred' : ''}" type="button" data-star="${esc(w.id)}" title="${rec.star ? '取消收藏' : '加入收藏'}">${rec.star ? ICONS.starFill : ICONS.star}</button>
+                  ${renderDotWidget(w.id, { showTag: false })}
+                </div>
+              </td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+  }
+
   function renderWordRow(w, alwaysShowConj, showDuePill, withCheckbox) {
     const rec = getRecord(w.id);
-    const isExpanded = alwaysShowConj || !!state.expandedVerbIds[w.id];
+    const isExpanded = alwaysShowConj || (!!w.forms && !state.collapsedVerbIds[w.id]);
     const hasKanjiDiff = w.kanji && w.kanji !== w.kana;
     const tagBadge = w.lesson
       ? `<span class="badge badge-neutral mono">L${String(w.lesson).padStart(2, '0')}</span>`
@@ -1199,9 +1246,9 @@
         <input class="search-input" id="topic-search-input" type="search" placeholder="搜索场景词汇..." value="${esc(state.topicSearch)}">
       </div>
 
-      <div class="word-list">
-        ${words.length ? words.map(w => renderWordRow(w, false)).join('') : '<div class="empty-box">没有匹配的场景词汇</div>'}
-      </div>
+      ${words.length
+        ? (words.every(w => !!w.forms) ? renderStandardVerbTable(words) : `<div class="word-list">${words.map(w => renderWordRow(w, false)).join('')}</div>`)
+        : '<div class="empty-box">没有匹配的场景词汇</div>'}
     `;
   }
 
@@ -1274,9 +1321,9 @@
         <input class="search-input" id="topic-search-input" type="search" placeholder="在本专题内搜索日文 / 假名 / 中文..." value="${esc(state.topicSearch)}">
       </div>
 
-      <div class="word-list">
-        ${words.length ? words.map(w => renderWordRow(w, false)).join('') : '<div class="empty-box">当前筛选条件下没有匹配的单词</div>'}
-      </div>
+      ${words.length
+        ? (words.every(w => !!w.forms) ? renderStandardVerbTable(words) : `<div class="word-list">${words.map(w => renderWordRow(w, false)).join('')}</div>`)
+        : '<div class="empty-box">当前筛选条件下没有匹配的单词</div>'}
     `;
   }
 
@@ -1370,8 +1417,8 @@
               </div>
             ` : ''}
             <div class="rate-bar">
-              <button class="rate-btn bad" type="button" data-rate="1">不认识 <span>按键 1 · 错误点 +1（小灰点）</span></button>
-              <button class="rate-btn warn" type="button" data-rate="2">模糊 <span>按键 2 · 6 小时后复习</span></button>
+              <button class="rate-btn bad" type="button" data-rate="1">不认识 <span>按键 1 · 错误点 +1（1 天后复习）</span></button>
+              <button class="rate-btn warn" type="button" data-rate="2">模糊 <span>按键 2 · 1 天后复习</span></button>
               <button class="rate-btn ok" type="button" data-rate="3">认识 <span>按键 3 · 消灰点 / 加小黄点</span></button>
             </div>
           </div>
@@ -2530,9 +2577,9 @@
         <span class="mono" style="font-size:13px;color:var(--ink-secondary)">当前显示 ${list.length} 词</span>
       </div>
 
-      <div class="word-list">
-        ${list.length ? list.map(w => renderWordRow(w, false)).join('') : '<div class="empty-box">没有找到匹配的词条</div>'}
-      </div>
+      ${list.length
+        ? (list.every(w => !!w.forms) ? renderStandardVerbTable(list) : `<div class="word-list">${list.map(w => renderWordRow(w, false)).join('')}</div>`)
+        : '<div class="empty-box">没有找到匹配的词条</div>'}
     `;
   }
 
@@ -4458,7 +4505,7 @@
     const cycleLv = e.target.closest('[data-cycle-lv]');
     if (cycleLv) { const id = cycleLv.getAttribute('data-cycle-lv'); setMastery(id, (getRecord(id).lv + 1) % 4); render(); return; }
     const toggleConj = e.target.closest('[data-toggle-conj]');
-    if (toggleConj) { const id = toggleConj.getAttribute('data-toggle-conj'); state.expandedVerbIds[id] = !state.expandedVerbIds[id]; render(); return; }
+    if (toggleConj) { const id = toggleConj.getAttribute('data-toggle-conj'); state.collapsedVerbIds[id] = !state.collapsedVerbIds[id]; render(); return; }
 
     // Flashcards
     if (e.target.closest('[data-flip-card]')) {
