@@ -1843,48 +1843,52 @@
           </div>
         </div>
 
-        <div class="progress-bar" style="margin:0 0 18px"><div class="progress-fill" style="width:${pct}%"></div></div>
+        <div class="progress-bar dict-progress-bar" style="margin:0 0 18px"><div class="progress-fill" style="width:${pct}%"></div></div>
 
-        <div class="dict-prompt-box">
-          <div class="dict-status-line" id="dict-status-line">${ds.paused ? '已暂停' : '准备播报……'}</div>
-          ${state.dictShowZhHint ? `<div class="dict-zh-hint">${esc(cur.zh)}</div>` : ''}
-          <div class="chip-row" style="justify-content:center;margin-top:10px">
-            <button class="btn btn-primary" id="dict-replay-btn" type="button" data-dict-replay="1">${ICONS.speaker} 重听本题 (R)</button>
-            <button class="btn" type="button" data-dict-peek="1">${ds.peek ? '隐藏答案' : '偷看本题答案'}</button>
-          </div>
-          ${ds.peek ? `<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--hairline)">
-            <div class="jp" style="font-size:26px;font-weight:700">${esc(cur.display)}</div>
-            <div class="jp" style="font-size:14px;color:var(--ink-secondary)">${esc(cur.kana)} · ${esc(cur.zh)}</div>
-          </div>` : ''}
-        </div>
-
-        ${state.dictPaperMode === 'canvas' ? `
-          <div class="dict-paper-toolbar">
-            <span style="font-size:12px;color:var(--ink-secondary)">下方为和纸原稿手写区（支持鼠标 / 触控笔 / 触摸手写，切题时自动保存笔迹供核对）</span>
-            <div class="chip-row">
-              <button class="btn btn-sm" type="button" data-canvas-undo="1">撤销一笔</button>
-              <button class="btn btn-sm" type="button" data-canvas-clear="1">清空稿纸</button>
+        <div class="dict-workspace">
+          <div class="dict-prompt-box">
+            <div class="dict-status-line" id="dict-status-line">${ds.paused ? '已暂停' : '准备播报……'}</div>
+            ${state.dictShowZhHint ? `<div class="dict-zh-hint">${esc(cur.zh)}</div>` : ''}
+            <div class="chip-row" style="justify-content:center;margin-top:10px">
+              <button class="btn btn-primary" id="dict-replay-btn" type="button" data-dict-replay="1">${ICONS.speaker} 重听本题 (R)</button>
+              <button class="btn" type="button" data-dict-peek="1">${ds.peek ? '隐藏答案' : '偷看答案'}</button>
             </div>
+            ${ds.peek ? `<div class="dict-peek-box" style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--hairline)">
+              <div class="jp" style="font-size:22px;font-weight:700">${esc(cur.display)}</div>
+              <div class="jp" style="font-size:13px;color:var(--ink-secondary)">${esc(cur.kana)} · ${esc(cur.zh)}</div>
+            </div>` : ''}
           </div>
-          <div class="dict-paper-wrap">
-            <canvas id="dict-canvas" class="dict-canvas"></canvas>
-          </div>
-        ` : state.dictPaperMode === 'keyboard' ? `
-          <div style="margin:10px 0">
-            <input class="dict-type-input jp" id="dict-type-input" type="text" autocomplete="off" placeholder="在这里输入听到的假名或汉字，按 Enter 切下一题..." value="${esc(ds.typed[ds.index] || '')}">
-          </div>
-        ` : `
-          <div class="empty-box" style="padding:28px">
-            <div style="font-size:15px;font-weight:600;color:var(--ink);margin-bottom:4px">实体纸笔听写模式</div>
-            <div>请直接在身边的笔记本上写下第 ${ds.index + 1} 题的假名与汉字，全部结束后点击核对清单统一批改。</div>
-          </div>
-        `}
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px;gap:10px">
-          <button class="btn" type="button" data-dict-prev="1" ${ds.index === 0 ? 'disabled' : ''}>← 上一题</button>
-          <button class="btn btn-primary" type="button" data-dict-next="1" style="min-width:160px">
-            ${ds.index + 1 === ds.items.length ? '完成并核对答案 →' : '下一题 (Enter) →'}
-          </button>
+          <div class="dict-paper-col">
+            ${state.dictPaperMode === 'canvas' ? `
+              <div class="dict-paper-toolbar">
+                <span class="dict-paper-hint" style="font-size:12px;color:var(--ink-secondary)">和纸原稿手写区（触控笔/手指手写，切题自动存笔迹）</span>
+                <div class="chip-row">
+                  <button class="btn btn-sm" type="button" data-canvas-undo="1">撤销一笔</button>
+                  <button class="btn btn-sm" type="button" data-canvas-clear="1">清空稿纸</button>
+                </div>
+              </div>
+              <div class="dict-paper-wrap">
+                <canvas id="dict-canvas" class="dict-canvas"></canvas>
+              </div>
+            ` : state.dictPaperMode === 'keyboard' ? `
+              <div style="margin:10px 0">
+                <input class="dict-type-input jp" id="dict-type-input" type="text" autocomplete="off" placeholder="输入听到的假名或汉字，按 Enter 切下一题..." value="${esc(ds.typed[ds.index] || '')}">
+              </div>
+            ` : `
+              <div class="empty-box" style="padding:24px">
+                <div style="font-size:15px;font-weight:600;color:var(--ink);margin-bottom:4px">实体纸笔听写模式</div>
+                <div>请直接在身边的笔记本上写下第 ${ds.index + 1} 题的假名与汉字，全部结束后点击核对清单统一批改。</div>
+              </div>
+            `}
+          </div>
+
+          <div class="dict-nav-bar">
+            <button class="btn" type="button" data-dict-prev="1" ${ds.index === 0 ? 'disabled' : ''}>← 上一题</button>
+            <button class="btn btn-primary" type="button" data-dict-next="1" style="min-width:148px">
+              ${ds.index + 1 === ds.items.length ? '完成并核对答案 →' : '下一题 (Enter) →'}
+            </button>
+          </div>
         </div>
       </div>
     </div>`;
@@ -3692,8 +3696,13 @@
     }
   }, { passive: true });
 
+  let canvasResizeTimer = null;
   window.addEventListener('resize', () => {
     if (!isMobileOrCompactViewport()) setTopbarHidden(false);
+    if (state.view === 'dictation' && state.dictSession && state.dictSession.phase === 'active' && state.dictPaperMode === 'canvas') {
+      clearTimeout(canvasResizeTimer);
+      canvasResizeTimer = setTimeout(() => mountDictationCanvas(), 120);
+    }
   }, { passive: true });
 
   function render() {
