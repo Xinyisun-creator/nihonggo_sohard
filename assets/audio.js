@@ -29,8 +29,28 @@
   let activeEl = null;
   let playSeq = 0;
   let loadWatchdog = null;
-  // In-memory preloaded Audio cache (up to 80 items) for instant replay & next-word zero-lag playback
+  // In-memory preloaded Audio cache (up to 320 items) for instant replay & next-word zero-lag playback
   const audioCache = new Map();
+  const SW_AUDIO_CACHE = 'minna-audio-cache-v1';
+  let precacheAbort = false;
+  let precacheRunning = false;
+
+  // Register Service Worker on HTTP/HTTPS so every played Youdao audio is permanently cached on local disk!
+  function isBrowserCacheSupported() {
+    try {
+      return ('caches' in window) && (
+        window.location.protocol === 'https:' ||
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1'
+      );
+    } catch { return false; }
+  }
+
+  if ('serviceWorker' in navigator && isBrowserCacheSupported()) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
 
   function clearWatchdog() {
     if (loadWatchdog) { clearTimeout(loadWatchdog); loadWatchdog = null; }
@@ -115,7 +135,7 @@
       a = new Audio();
       a.preload = 'auto';
       a.src = url;
-      if (audioCache.size >= 80) {
+      if (audioCache.size >= 320) {
         const firstKey = audioCache.keys().next().value;
         audioCache.delete(firstKey);
       }
@@ -323,6 +343,79 @@
     }
   }
 
+  async function getCacheCount() {
+    if (!isBrowserCacheSupported()) return 0;
+    try {
+      const cache = await caches.open(SW_AUDIO_CACHE);
+      const keys = await cache.keys();
+      return keys.length;
+    } catch { return 0; }
+  }
+
+  async function precacheTexts(rawTexts, onProgress) {
+    if (!isBrowserCacheSupported()) return { ok: false, reason: 'unsupported' };
+    if (precacheRunning) return { ok: false, reason: 'busy' };
+    precacheRunning = true;
+    precacheAbort = false;
+
+    const urlSet = new Set();
+    for (const raw of (rawTexts || [])) {
+      const clean = sanitizeText(raw);
+      if (!clean) continue;
+      for (const ch of splitForTts(clean, 42)) {
+        urlSet.add(youdaoUrl(ch));
+      }
+    }
+    const urls = Array.from(urlSet);
+    const total = urls.length;
+    let done = 0, fetched = 0, skipped = 0, failed = 0;
+
+    try {
+      const cache = await caches.open(SW_AUDIO_CACHE);
+      let cursor = 0;
+      const worker = async () => {
+        while (!precacheAbort && cursor < total) {
+          const idx = cursor++;
+          const u = urls[idx];
+          try {
+            const hit = await cache.match(u);
+            if (hit) {
+              skipped++;
+            } else {
+              const resp = await fetch(u, { mode: 'no-cors' });
+              if (resp && (resp.ok || resp.type === 'opaque')) {
+                await cache.put(u, resp);
+                fetched++;
+              } else {
+                failed++;
+              }
+            }
+          } catch {
+            failed++;
+          }
+          done++;
+          if (onProgress && (done % 5 === 0 || done === total)) {
+            onProgress({ done, total, fetched, skipped, failed, aborted: precacheAbort });
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+      return { ok: true, done, total, fetched, skipped, failed, aborted: precacheAbort };
+    } finally {
+      precacheRunning = false;
+    }
+  }
+
+  function stopPrecache() {
+    precacheAbort = true;
+  }
+
+  async function clearBrowserCache() {
+    audioCache.clear();
+    if (!isBrowserCacheSupported()) return;
+    try { await caches.delete(SW_AUDIO_CACHE); } catch {}
+  }
+
   window.MinnaAudio = {
     speak,
     preload,
@@ -332,6 +425,14 @@
       settings = Object.assign({}, settings, patch);
       saveSettings(settings);
       return Object.assign({}, settings);
+    },
+    cache: {
+      isSupported: isBrowserCacheSupported,
+      isRunning: () => precacheRunning,
+      getCount: getCacheCount,
+      precacheTexts,
+      stopPrecache,
+      clear: clearBrowserCache,
     },
   };
 })();

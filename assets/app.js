@@ -414,6 +414,8 @@
     // Modals
     showSettings: false,
     showDownloadCenter: false,
+    cacheCount: null,        // live browser CacheStorage audio count
+    cacheProgress: null,     // { label, done, total, fetched, skipped, failed }
     showGlobalSearch: false,
     globalSearchQuery: '',
     detailWord: null,
@@ -945,7 +947,7 @@
         const f = w.forms[m.key];
         if (!f) return '';
         const ttsVal = (f.kana || f.text).replace(/\s+/g, '');
-        return `<button class="conj-cell" type="button" data-speak="${esc(ttsVal)}" title="点击朗读 ${esc(m.label)}">
+        return `<button class="conj-cell" type="button" data-speak="${esc(ttsVal)}" ${w.id ? `data-speak-id="${esc(w.id + '_' + m.key)}"` : ''} title="点击朗读 ${esc(m.label)}">
           <span class="conj-label"><span>${esc(m.label)}</span><span style="opacity:.6">▶</span></span>
           <span class="conj-form jp">${esc(f.text)}</span>
           <span class="conj-kana jp">${esc(f.kana)}</span>
@@ -1986,10 +1988,10 @@
                   const ttsVal = (f.kana || f.text).replace(/\s+/g, '');
                   const cKey = `${w.id}:${m.key}`;
                   if (!isVerbCellVisible(w.id, m.key)) {
-                    return `<td><button class="mask-box" type="button" data-reveal-cell="${esc(cKey)}" data-reveal-speak="${esc(ttsVal)}">点击揭晓</button></td>`;
+                    return `<td><button class="mask-box" type="button" data-reveal-cell="${esc(cKey)}" data-reveal-speak="${esc(ttsVal)}" data-reveal-speak-id="${esc(w.id + '_' + m.key)}">点击揭晓</button></td>`;
                   }
                   return `<td>
-                    <button class="verb-cell-btn ${state.verbMarkedCells[cKey] ? 'cell-red-hl' : ''}" type="button" data-toggle-red="${esc(cKey)}" data-red-speak="${esc(ttsVal)}" title="再点一下红色高光标错（同时朗读 ${esc(f.kana)}）">
+                    <button class="verb-cell-btn ${state.verbMarkedCells[cKey] ? 'cell-red-hl' : ''}" type="button" data-toggle-red="${esc(cKey)}" data-red-speak="${esc(ttsVal)}" data-red-speak-id="${esc(w.id + '_' + m.key)}" title="再点一下红色高光标错（同时朗读 ${esc(f.kana)}）">
                       <span class="verb-cell-main jp">${esc(f.text)}</span>
                       <span class="verb-cell-kana jp">${esc(f.kana)}</span>
                     </button>
@@ -2941,10 +2943,10 @@
                       const ttsVal = (f.kana || f.text).replace(/\s+/g, '');
                       const cKey = `${w.id}:${m.key}`;
                       if (!isVis(w.id, m.key)) {
-                        return `<td><button class="mask-box" type="button" data-rb-reveal="${esc(cKey)}" data-reveal-speak="${esc(ttsVal)}">点击揭晓</button></td>`;
+                        return `<td><button class="mask-box" type="button" data-rb-reveal="${esc(cKey)}" data-reveal-speak="${esc(ttsVal)}" data-reveal-speak-id="${esc(w.id + '_' + m.key)}">点击揭晓</button></td>`;
                       }
                       return `<td>
-                        <button class="verb-cell-btn ${state.reviewBatchMarked[cKey] ? 'cell-red-hl' : ''}" type="button" data-rb-red="${esc(cKey)}" data-red-speak="${esc(ttsVal)}" title="再点一下红色高光标错（同时朗读 ${esc(f.kana)}）">
+                        <button class="verb-cell-btn ${state.reviewBatchMarked[cKey] ? 'cell-red-hl' : ''}" type="button" data-rb-red="${esc(cKey)}" data-red-speak="${esc(ttsVal)}" data-red-speak-id="${esc(w.id + '_' + m.key)}" title="再点一下红色高光标错（同时朗读 ${esc(f.kana)}）">
                           <span class="verb-cell-main jp">${esc(f.text)}</span>
                           <span class="verb-cell-kana jp">${esc(f.kana)}</span>
                         </button>
@@ -3271,47 +3273,71 @@
     </div>`;
   }
 
+  function refreshCacheCount() {
+    if (!window.MinnaAudio || !window.MinnaAudio.cache || !window.MinnaAudio.cache.isSupported()) return;
+    window.MinnaAudio.cache.getCount().then(cnt => {
+      state.cacheCount = cnt;
+      if (state.showDownloadCenter) renderModals();
+    });
+  }
+
   function renderDownloadModal() {
     if (!state.showDownloadCenter) return '';
     const cfg = window.MinnaAudio.getSettings();
     const psCmd = 'python scripts/download_audio.py --all';
+    const cacheApi = window.MinnaAudio && window.MinnaAudio.cache;
+    const canBrowserCache = !!(cacheApi && cacheApi.isSupported());
+    const cacheRunning = !!(cacheApi && cacheApi.isRunning());
+    const cp = state.cacheProgress;
+    const cpPct = cp && cp.total ? Math.round((cp.done / cp.total) * 100) : 0;
+
     return `<div class="popover-backdrop" id="download-backdrop">
-      <div class="modal-card word-modal" role="dialog" aria-label="本地离线音频下载中心">
+      <div class="modal-card word-modal" role="dialog" aria-label="本地离线音频下载与缓存中心">
         <div class="modal-head">
-          <h3>本地离线音频下载与提速中心</h3>
+          <h3>本地离线音频下载与缓存中心</h3>
           <button class="icon-btn" type="button" data-close-download="1">${ICONS.close}</button>
         </div>
 
-        <div class="flashcard-note" style="text-align:left;max-width:none;margin:0 0 14px">
-          <strong>为什么在线声音慢？</strong>实测有道在线接口单次网络往返约 2–4 秒，3A 日本服务器直连也需缓冲。切换<strong>本地语音 / 本地 MP3</strong>后播放延迟降为 <strong>0 秒（即点即响）</strong>！
-        </div>
-
-        <div class="setting-row">
-          <div>
-            <div class="setting-title">① 立即零延迟提速（免下载）</div>
-            <div class="setting-desc">改用电脑自带日语语音引擎（Edge 浏览器效果尤佳）并可调快倍速</div>
+        <div class="cloud-sync-box" style="margin-top:0;margin-bottom:12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:14px">① 浏览器持久化磁盘缓存（在线网页版 · 电脑/iPhone 通用）</strong>
+            <span class="badge ${canBrowserCache ? 'badge-ok' : 'badge-neutral'} mono">${canBrowserCache ? (state.cacheCount === null ? '检测中…' : `已缓存 ${state.cacheCount} 条`) : '仅网页/本地服务可用'}</span>
           </div>
-          <div class="chip-row">
-            <button class="btn btn-sm ${cfg.engine === 'webspeech' ? 'btn-primary' : ''}" type="button" data-quick-engine="webspeech">${cfg.engine === 'webspeech' ? '✓ 已启用本地语音' : '切为本地语音'}</button>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div>
-            <div class="setting-title">② 浏览器直接下载 25 课原版音频包 (.zip)</div>
-            <div class="setting-desc">3A 出版社官方全册 87 条 MP3（约 92.6 MB），解压放入本目录 <code>audio/</code> 即可</div>
-          </div>
-          <a class="btn btn-sm btn-primary" href="https://www.3anet.co.jp/np/secure/0-0001-01-230020/0-0001-01-230020-0.zip" target="_blank" rel="noopener" style="text-decoration:none;flex-shrink:0">${ICONS.download} 直接下载 ZIP</a>
+          ${canBrowserCache ? `
+            <div style="font-size:12px;color:var(--ink-secondary);line-height:1.55">
+              已启用后台缓存（Service Worker）：<strong>你点过的每一个单词/例句会自动永久缓存在本机磁盘</strong>，下次播放 <strong>0 延迟、零网络请求</strong>；也可以点下方一键提前缓存全库：
+            </div>
+            ${cp ? `
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-secondary);margin-bottom:4px">
+                  <span>${esc(cp.label)}</span>
+                  <span class="mono">${cp.done} / ${cp.total} (${cpPct}%) · 新存 ${cp.fetched} / 已缓存 ${cp.skipped}${cp.failed ? ` / 失败 ${cp.failed}` : ''}</span>
+                </div>
+                <div class="progress-bar" style="margin:0"><div class="progress-fill" style="width:${cpPct}%"></div></div>
+              </div>
+            ` : ''}
+            <div class="chip-row">
+              <button class="btn btn-sm btn-primary" type="button" data-cache-batch="words" ${cacheRunning ? 'disabled' : ''}>一键缓存全部 ${ALL_WORDS.length} 词</button>
+              <button class="btn btn-sm" type="button" data-cache-batch="verbs" ${cacheRunning ? 'disabled' : ''}>一键缓存 209 动词 5 态</button>
+              ${cacheRunning ? `<button class="btn btn-sm" type="button" data-cache-stop="1" style="color:var(--bad)">停止缓存</button>` : ''}
+              ${state.cacheCount > 0 && !cacheRunning ? `<button class="btn btn-sm" type="button" data-cache-clear="1" style="color:var(--ink-muted)">清空缓存</button>` : ''}
+            </div>
+          ` : `
+            <div style="font-size:12px;color:var(--ink-secondary);line-height:1.55">
+              当前是通过 <code>file://</code> 本地文件打开，浏览器安全策略会禁用磁盘缓存；可通过 <strong>GitHub Pages 网址</strong> 打开，或双击 <strong><code>下载全部音频到本地.bat</code> 选 [4] 本地高速服务</strong>，即可同时享有本地磁盘 + 浏览器持久化缓存！
+            </div>
+          `}
         </div>
 
         <div class="setting-row" style="align-items:flex-start">
           <div>
-            <div class="setting-title">③ 一键多线程下载全套本地包（含 1,216 词秒播单词包）</div>
+            <div class="setting-title">② 电脑端下载全部 MP3 到本地文件夹 <code>./audio/</code></div>
             <div class="setting-desc" style="line-height:1.6">
-              直接双击项目文件夹里的 <strong><code>下载全部音频到本地.bat</code></strong>，可选：<br>
-              · <strong>[1]</strong> 1,216 词本地单词发音包（~18MB，听写/闪卡 0 延迟标准音）<br>
-              · <strong>[2]</strong> 25 课 87 条原版课文 MP3（~92MB）<br>
-              · <strong>[3]</strong> 以上全部 + 6 期 N4–N3 真人播客
+              直接双击电脑项目文件夹里的 <strong><code>下载全部音频到本地.bat</code></strong>，多线程高速下载（支持断点续传）：<br>
+              · <strong>[1]</strong> 1,216 词 + 209 动词 5 态发音包（~28MB，背词/变形/听写全 0 延迟）<br>
+              · <strong>[2]</strong> 25 课 87 条 3A 原版课文与問題 MP3（~92MB）<br>
+              · <strong>[3]</strong> 以上全部 + 6 期 N4–N3 真人播客<br>
+              · <strong>[4]</strong> 一键启动本地高速服务（<code>http://127.0.0.1:8765</code>）
             </div>
           </div>
           <button class="btn btn-sm" type="button" data-copy-dl-cmd="${esc(psCmd)}" style="flex-shrink:0">复制命令</button>
@@ -3319,11 +3345,21 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-title">④ 下载完后在此一键切换本地模式</div>
-            <div class="setting-desc">单词发音源 / 课文音频源可独立切换</div>
+            <div class="setting-title">③ 浏览器直接下载 25 课原版音频包 (.zip)</div>
+            <div class="setting-desc">3A 出版社官方全册 87 条 MP3（约 92.6 MB），解压放入本目录 <code>audio/</code> 即可</div>
+          </div>
+          <a class="btn btn-sm" href="https://www.3anet.co.jp/np/secure/0-0001-01-230020/0-0001-01-230020-0.zip" target="_blank" rel="noopener" style="text-decoration:none;flex-shrink:0">${ICONS.download} 直接下载 ZIP</a>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">④ 切换音频来源（下载完本地包后在此切换）</div>
+            <div class="setting-desc">单词发音源 / 课文音频源可独立切换；本地缺失时自动回退在线并缓存</div>
           </div>
           <div class="chip-row">
             <button class="pos-chip ${cfg.engine === 'local_mp3' ? 'active' : ''}" type="button" data-quick-engine="local_mp3">单词用 ./audio/words/</button>
+            <button class="pos-chip ${cfg.engine === 'youdao' ? 'active' : ''}" type="button" data-quick-engine="youdao">在线+自动缓存</button>
+            <button class="pos-chip ${cfg.engine === 'webspeech' ? 'active' : ''}" type="button" data-quick-engine="webspeech">系统本地语音</button>
             <button class="pos-chip ${state.listenSource === 'local' ? 'active' : ''}" type="button" data-listen-source="local">课文用 ./audio/</button>
           </div>
         </div>
@@ -4082,7 +4118,8 @@
       state.reviewBatchRevealed[k] = true;
       state.reviewBatchTouched[wid] = true;
       const spk = rbRev.getAttribute('data-reveal-speak');
-      render(); if (spk) speakText(spk, null); return;
+      const spkId = rbRev.getAttribute('data-reveal-speak-id');
+      render(); if (spk) speakText(spk, null, null, spkId); return;
     }
     const rbRed = e.target.closest('[data-rb-red]');
     if (rbRed) {
@@ -4092,7 +4129,8 @@
       else state.reviewBatchMarked[k] = true;
       state.reviewBatchTouched[wid] = true;
       const spk = rbRed.getAttribute('data-red-speak');
-      render(); if (spk) speakText(spk, null); return;
+      const spkId = rbRed.getAttribute('data-red-speak-id');
+      render(); if (spk) speakText(spk, null, null, spkId); return;
     }
     if (e.target.closest('[data-rb-clear-red]')) { state.reviewBatchMarked = {}; render(); return; }
     if (e.target.closest('[data-rb-clear-touched]')) {
@@ -4445,11 +4483,12 @@
       const k = toggleRed.getAttribute('data-toggle-red');
       const wid = k.split(':')[0];
       const spk = toggleRed.getAttribute('data-red-speak');
+      const spkId = toggleRed.getAttribute('data-red-speak-id');
       if (state.verbMarkedCells[k]) delete state.verbMarkedCells[k];
       else state.verbMarkedCells[k] = true;
       state.verbSessionTouched[wid] = true;
       render();
-      if (spk) speakText(spk, null);
+      if (spk) speakText(spk, null, null, spkId);
       return;
     }
     if (e.target.closest('[data-verb-clear-red]')) {
@@ -4534,7 +4573,8 @@
       state.verbRevealedCells[k] = true;
       state.verbSessionTouched[wid] = true;
       const spk = revCell.getAttribute('data-reveal-speak');
-      render(); if (spk) speakText(spk, null); return;
+      const spkId = revCell.getAttribute('data-reveal-speak-id');
+      render(); if (spk) speakText(spk, null, null, spkId); return;
     }
     const togRow = e.target.closest('[data-toggle-verb-row]');
     if (togRow) {
@@ -4691,8 +4731,56 @@
     }
 
     // Download Center & Quick Audio Controls (use renderModals so audio keeps playing!)
-    if (e.target.closest('[data-open-download]')) { state.showDownloadCenter = true; renderModals(); return; }
+    if (e.target.closest('[data-open-download]')) { state.showDownloadCenter = true; renderModals(); refreshCacheCount(); return; }
     if (e.target.closest('[data-close-download]') || e.target.id === 'download-backdrop') { state.showDownloadCenter = false; renderModals(); return; }
+    const cacheBatch = e.target.closest('[data-cache-batch]');
+    if (cacheBatch && window.MinnaAudio && window.MinnaAudio.cache) {
+      const kind = cacheBatch.getAttribute('data-cache-batch');
+      const texts = [];
+      let label = '';
+      if (kind === 'verbs') {
+        label = '正在缓存 209 个动词 5 态发音到浏览器…';
+        for (const w of ALL_WORDS) {
+          if (!w.forms) continue;
+          for (const m of VERB_FORM_META) {
+            const f = w.forms[m.key];
+            if (f) texts.push(f.kana || f.text);
+          }
+        }
+      } else {
+        label = `正在缓存全部 ${ALL_WORDS.length} 词发音到浏览器…`;
+        for (const w of ALL_WORDS) texts.push(w.tts || w.kana || w.display);
+      }
+      state.cacheProgress = { label, done: 0, total: texts.length, fetched: 0, skipped: 0, failed: 0 };
+      renderModals();
+      window.MinnaAudio.cache.precacheTexts(texts, (p) => {
+        state.cacheProgress = Object.assign({ label }, p);
+        if (state.showDownloadCenter) renderModals();
+      }).then((res) => {
+        if (res && res.ok) {
+          state.cacheProgress = Object.assign({ label: res.aborted ? '已停止缓存' : '✓ 缓存完成！以后均为本地 0 延迟秒播' }, res);
+          refreshCacheCount();
+          showToast(res.aborted ? `已停止（本次新缓存 ${res.fetched} 条）` : `✓ 已缓存 ${res.fetched + res.skipped} 条音频到浏览器本地磁盘！`);
+        }
+        if (state.showDownloadCenter) renderModals();
+      });
+      return;
+    }
+    if (e.target.closest('[data-cache-stop]') && window.MinnaAudio && window.MinnaAudio.cache) {
+      window.MinnaAudio.cache.stopPrecache();
+      showToast('正在停止缓存…');
+      return;
+    }
+    if (e.target.closest('[data-cache-clear]') && window.MinnaAudio && window.MinnaAudio.cache) {
+      if (!confirm('确定清空浏览器里的离线音频缓存吗？')) return;
+      window.MinnaAudio.cache.clear().then(() => {
+        state.cacheCount = 0;
+        state.cacheProgress = null;
+        renderModals();
+        showToast('已清空浏览器音频缓存');
+      });
+      return;
+    }
     const qEng = e.target.closest('[data-quick-engine]');
     if (qEng) {
       const eng = qEng.getAttribute('data-quick-engine');
